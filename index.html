@@ -15,6 +15,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
+        [x-cloak] { display: none !important; }
         body { font-family: 'Inter', sans-serif; font-feature-settings: 'cv11', 'ss01'; }
         ::-webkit-scrollbar { width: 6px; }
         ::-webkit-scrollbar-track { background: #f1f1f1; }
@@ -489,7 +490,7 @@
                             <button @click="valuationMode = 'liquid'" :class="valuationMode === 'liquid' ? 'bg-white shadow text-indigo-700' : 'text-gray-500 hover:text-gray-700'" class="px-3 py-1 rounded transition">💰 Liquid Cash</button>
                             <button @click="valuationMode = 'gross'" :class="valuationMode === 'gross' ? 'bg-white shadow text-indigo-700' : 'text-gray-500 hover:text-gray-700'" class="px-3 py-1 rounded transition">📄 Gross Equity</button>
                         </div>
-                        <button @click="i.settings.inflationAdjusted = !i.settings.inflationAdjusted; calculate()" 
+                        <button @click="i.settings.inflationAdjusted = !i.settings.inflationAdjusted" 
                                 :class="i.settings.inflationAdjusted ? 'bg-indigo-100 text-indigo-700 border-indigo-200' : 'bg-white text-gray-500 border-gray-200'"
                                 class="border rounded-lg px-3 py-1 text-xs font-medium transition flex items-center gap-1">
                             <span x-text="i.settings.inflationAdjusted ? '✅' : '⬜'"></span>
@@ -544,7 +545,7 @@
                     </h3>
                     <span class="text-2xl font-bold text-indigo-600" x-text="`Year ${inspectorYear}`"></span>
                 </div>
-                <input type="range" min="1" max="40" x-model.number="inspectorYear" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-indigo-600 mb-6">
+                <input type="range" min="1" :max="simYears" x-model.number="inspectorYear" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-indigo-600 mb-6">
                 <div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
                     <template x-for="s in inspectorData" :key="s.code">
                         <div class="p-3 rounded border-l-4 shadow-sm transition-all duration-200" :class="s.highlightClass">
@@ -573,7 +574,7 @@
             </div>
 
             <!-- 5.5. Sensitivity Heatmap -->
-            <template x-if="matrix">
+            <template x-if="matrix && i.home.active && results && results.possibleB">
             <div class="bg-white p-6 rounded-lg shadow-lg border border-gray-200 mb-12 no-print">
                 <div class="mb-6">
                     <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
@@ -724,14 +725,14 @@
             </section>
             
             <footer class="mt-16 text-xs text-center text-gray-400 border-t border-gray-200 pt-6 no-print leading-relaxed">
-                <p class="mb-2 font-medium">Based on UK Tax Rules for 2025/26 (effective April 2025).</p>
+                <p class="mb-2 font-medium" x-text="taxConfig ? `Based on UK Tax Rules for ${taxConfig.taxYear} (effective ${taxConfig.effectiveDate}).` : 'Based on UK Tax Rules for 2026/27 (effective April 2026).'">Based on UK Tax Rules for 2026/27 (effective April 2026).</p>
                 <p>
-                    Includes: SDLT (0% on first £125k, FTB Relief up to £300k) &bull; Rent-a-Room (£7.5k) <br>
-                    CGT (18%/24%) &bull; Dividend Tax (8.75%/33.75%+) &bull; Corp Tax (19%)
+                    Includes: <span x-text="taxConfig ? `${taxConfig.sdltJurisdiction} SDLT (0% on first £${(taxConfig.sdlt.bands[0].limit/1000).toFixed(0)}k, FTB Relief up to £${(taxConfig.sdlt.ftbZeroLimit/1000).toFixed(0)}k, +${Math.round(taxConfig.sdlt.additionalSurcharge*100)}% surcharge)` : 'England & Northern Ireland SDLT (0% on first £125k, FTB Relief up to £300k, +5% surcharge)'">England &amp; Northern Ireland SDLT (0% on first £125k, FTB Relief up to £300k, +5% surcharge)</span> &bull; <span x-text="taxConfig ? `Rent-a-Room (£${(taxConfig.rentARoomLimit/1000).toFixed(1)}k)` : 'Rent-a-Room (£7.5k)'">Rent-a-Room (£7.5k)</span> <br>
+                    <span x-text="taxConfig ? `CGT (${Math.round(taxConfig.bands.basic.cgt*100)}%/${Math.round(taxConfig.bands.higher.cgt*100)}%)` : 'CGT (18%/24%)'">CGT (18%/24%)</span> &bull; <span x-text="taxConfig ? `Dividend Tax (${(taxConfig.bands.basic.div*100).toFixed(2)}%/${(taxConfig.bands.higher.div*100).toFixed(2)}%/${(taxConfig.bands.additional.div*100).toFixed(2)}%)` : 'Dividend Tax (10.75%/35.75%/39.35%)'">Dividend Tax (10.75%/35.75%/39.35%)</span> &bull; <span x-text="taxConfig ? `Corp Tax (${Math.round(taxConfig.bands.basic.corp*100)}%)` : 'Corp Tax (19%)'">Corp Tax (19%)</span>
                 </p>
                 <p class="mt-3 text-[10px] opacity-75">
-                    Data updated Jan 2026 (v2026.1.1). <strong>Not financial advice.</strong><br>
-                    Last updated: <span id="last-updated-timestamp">2026-06-26 20:01:03 UTC</span>
+                    Tax rules updated for 2026/27 (v2026.2.0). <strong>Not financial advice.</strong><br>
+                    Last updated: <span id="last-updated-timestamp">2026-12-24 15:22:19 UTC</span>
                 </p>
             </footer>
         </main>

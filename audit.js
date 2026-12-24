@@ -1,5 +1,12 @@
 const AuditLogic = {};
 
+const getEngine = () => {
+    if (typeof Engine !== 'undefined') return Engine;
+    if (typeof window !== 'undefined' && window.Engine) return window.Engine;
+    if (typeof require === 'function') return require('./engine');
+    throw new Error('Engine is not loaded');
+};
+
 const fmt = {
     money: (v) => `£${Number(v).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits:0})}`,
     moneyPrecise: (v) => `£${Number(v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits:2})}`,
@@ -42,7 +49,7 @@ AuditLogic.dictionary = [
                         <div class="font-bold text-blue-800 mb-1">Where does this £${Number(surplus).toLocaleString()} go?</div>
                         <p>It is added to your <strong>Stock Portfolio</strong>.</p>
                         <p class="mt-1 text-xs">
-                            Rules: First £1,666/mo fills your <strong>ISA</strong> (Tax Free). 
+                            Rules: First £${Math.round(getEngine().TAX_CONFIG.isaAnnualLimit / 12).toLocaleString()}/mo (£${getEngine().TAX_CONFIG.isaAnnualLimit.toLocaleString()}/yr) fills your <strong>ISA</strong> (Tax Free). 
                             Any excess goes to a <strong>GIA</strong> (General Investment Account), subject to Tax.
                         </p>
                     </div>
@@ -69,10 +76,8 @@ AuditLogic.dictionary = [
             const monthlyRate = H.rate / 100 / 12;
             const interest = debt * monthlyRate;
             
-            // Calculate repayment
-            const r = monthlyRate;
-            const n = H.term * 12;
-            const mortgagePayment = (debt * r * Math.pow(1+r, n)) / (Math.pow(1+r, n) - 1);
+            // Calculate repayment via Engine (handles 0% interest safely)
+            const mortgagePayment = getEngine().calculateMortgage(debt, H.rate, H.term);
             const principal = mortgagePayment - interest;
             
             const maint = (H.price * H.repairRate/100 / 12) + (H.serviceCharge / 12);
@@ -123,7 +128,9 @@ AuditLogic.dictionary = [
             if (!B.active) return "Buy-to-Let is disabled in your current settings.";
             
             const P = state.personal;
-            const rates = Engine.getTaxRates(P.taxBand);
+            const eng = getEngine();
+            const cfg = eng.TAX_CONFIG;
+            const rates = eng.getTaxRates(P.taxBand);
             
             // Logic Branching: Company vs Personal
             // We explain the one that is active (or prefer Company if both active for brevity, or list both?)
@@ -137,18 +144,10 @@ AuditLogic.dictionary = [
             const debt = B.price * (1 - B.depositPct/100);
             const monthlyRate = rate / 100 / 12;
             
-            // Mortgage Calculation (Interest Only support)
+            // Mortgage Calculation (Interest Only support; handles 0% interest safely via Engine)
             const isInterestOnly = B.mortgageType === 'interestOnly';
-            const r = monthlyRate;
-            const n = B.term * 12;
             const interest = debt * monthlyRate;
-            
-            let mortgagePayment;
-            if (isInterestOnly) {
-                mortgagePayment = interest;
-            } else {
-                mortgagePayment = (debt * r * Math.pow(1+r, n)) / (Math.pow(1+r, n) - 1);
-            }
+            const mortgagePayment = isInterestOnly ? interest : eng.calculateMortgage(debt, rate, B.term);
             
             const rentIncome = (B.price * B.rentYield/100) / 12;
             const maint = (B.price * B.repairRate/100 / 12) + (B.serviceCharge / 12);
@@ -175,14 +174,15 @@ AuditLogic.dictionary = [
                 // Profit = Rent - Maint (Interest NOT deductible)
                 const taxableProfit = rentIncome - maint;
                 const taxLiability = taxableProfit * rates.income;
-                const relief = interest * 0.20;
+                const reliefRate = cfg.section24ReliefRate;
+                const relief = interest * reliefRate;
                 tax = Math.max(0, taxLiability - relief);
                 
                 taxExplainer = `
                     <div class="text-xs bg-slate-50 p-2 rounded border border-slate-200 mt-1">
                         <strong>Section 24 Calculation:</strong><br>
                         1. Tax on Revenue: (${fmt.money(rentIncome)} - ${fmt.money(maint)}) × ${rates.income*100}% = ${fmt.money(taxLiability)}<br>
-                        2. Finance Credit: Interest (${fmt.money(interest)}) × 20% = ${fmt.money(relief)}<br>
+                        2. Finance Credit: Interest (${fmt.money(interest)}) × ${Math.round(reliefRate * 100)}% = ${fmt.money(relief)}<br>
                         3. Net Tax = ${fmt.money(tax)}
                     </div>`;
             }
@@ -293,32 +293,38 @@ AuditLogic.dictionary = [
         id: 'sdlt',
         category: 'Taxes',
         title: 'Stamp Duty Land Tax (SDLT)',
-        formula: 'Σ (Band_Width × Rate) + 3% Surcharge (if additional)',
-        description: 'Upfront tax paid when buying a property. Rates depend on purchase price and buyer status.',
+        formula: 'Σ (Band_Width × Rate) + 5% Surcharge (if additional) — England & NI',
+        description: 'Upfront tax paid when buying a property in England & Northern Ireland. Rates depend on purchase price and buyer status.',
         explain: (state) => {
             const P = state.home;
             const price = P.price;
             if (price <= 0) return 'Price is zero.';
             
+            const eng = getEngine();
+            const sdlt = eng.TAX_CONFIG.sdlt;
             const isFTB = state.personal.isFTB;
             // Re-calculate to prove it
-            let tax = Engine.calculateStampDuty(price, 'personal', isFTB);
+            let tax = eng.calculateStampDuty(price, 'personal', isFTB);
+            const stdZeroLimit = fmt.money(sdlt.bands[0].limit);
+            const ftbZeroLimit = fmt.money(sdlt.ftbZeroLimit);
+            const ftbMaxPrice = fmt.money(sdlt.ftbMaxPrice);
+            const ftbRatePct = `${Math.round(sdlt.ftbRate * 100)}%`;
             
             let html = `<div>Property Price: ${fmt.bold(fmt.money(price))}</div>`;
             
             if (isFTB) {
-                if (price > 500000) {
+                if (price > sdlt.ftbMaxPrice) {
                      html += `<div class="text-red-600 mt-2 font-bold text-sm">⚠️ First Time Buyer Relief Disqualified</div>
-                              <div class="text-xs text-red-800">Price exceeds the £500k strict cap. You pay Standard Rates (0% on first £125k).</div>`;
-                } else if (price > 300000) {
+                              <div class="text-xs text-red-800">Price exceeds the ${ftbMaxPrice} strict cap. You pay Standard Rates (0% on first ${stdZeroLimit}).</div>`;
+                } else if (price > sdlt.ftbZeroLimit) {
                     html += `<div class="text-green-700 mt-2 font-bold text-sm">✅ First Time Buyer Relief Applied</div>
-                             <div class="text-xs text-green-800">0% on first £300k. 5% on remainder (up to £500k).</div>`;
+                             <div class="text-xs text-green-800">0% on first ${ftbZeroLimit}. ${ftbRatePct} on remainder (up to ${ftbMaxPrice}).</div>`;
                 } else {
                     html += `<div class="text-green-700 mt-2 font-bold text-sm">✅ First Time Buyer Relief Applied</div>
-                             <div class="text-xs text-green-800">0% tax (Price is under £300k threshold).</div>`;
+                             <div class="text-xs text-green-800">0% tax (Price is under ${ftbZeroLimit} threshold).</div>`;
                 }
             } else {
-                html += `<div class="mt-2 text-xs text-slate-500">Standard Home Mover rates apply (0% on first £125k).</div>`;
+                html += `<div class="mt-2 text-xs text-slate-500">Standard Home Mover rates apply (0% on first ${stdZeroLimit}).</div>`;
             }
             
             html += `<div class="mt-3 pt-3 border-t border-gray-200 flex justify-between items-center">
@@ -341,7 +347,7 @@ AuditLogic.dictionary = [
             const rate = H.rate;
             const term = H.term;
             
-            const monthly = Engine.calculateMortgage(principal, rate, term);
+            const monthly = getEngine().calculateMortgage(principal, rate, term);
             
             return (
                 `
@@ -362,21 +368,25 @@ AuditLogic.dictionary = [
         id: 'cgt',
         category: 'Taxes',
         title: 'Capital Gains Tax (CGT)',
-        formula: 'Taxable Gain × Rate (18% Basic / 24% Higher)',
+        formula: 'Taxable Gain × Rate (18% Basic / 24% Higher & Additional)',
         description: 'Tax on profit from selling assets (BTL Property or Shares).',
         explain: (state) => {
+            const eng = getEngine();
+            const cfg = eng.TAX_CONFIG;
             const band = state.personal.taxBand;
-            const rates = Engine.getTaxRates(band);
+            const rates = eng.getTaxRates(band);
             const ratePct = (rates.cgt * 100).toFixed(0) + '%';
+            const basicCgtPct = (cfg.bands.basic.cgt * 100).toFixed(0) + '%';
+            const higherCgtPct = (cfg.bands.higher.cgt * 100).toFixed(0) + '%';
             
             return (
                 `<div class="mb-2 text-sm">
-                    Your Tax Band: ${fmt.bold(band.charAt(0).toUpperCase() + band.slice(1))}
+                    Your Tax Band: ${fmt.bold(band.charAt(0).toUpperCase() + band.slice(1))} (Tax Year ${cfg.taxYear})
                 </div>
                 <ul class="list-disc list-inside text-sm space-y-1 text-slate-600">
-                    <li>Annual Allowance: ${fmt.bold('£3,000')} (Tax Free)</li>
-                    <li>Property Rate: ${fmt.bold(ratePct)} (on excess)</li>
-                    <li>Shares Rate: ${fmt.bold('20%')} (if higher band) / ${fmt.bold('10%')} (basic)</li>
+                    <li>Annual Allowance: ${fmt.bold(fmt.money(cfg.cgtAllowance))} (Tax Free)</li>
+                    <li>Your Effective Rate: ${fmt.bold(ratePct)} (on excess)</li>
+                    <li>Residential Property &amp; Shares: ${fmt.bold(basicCgtPct)} (basic) / ${fmt.bold(higherCgtPct)} (higher &amp; additional)</li>
                 </ul>
             `
             );

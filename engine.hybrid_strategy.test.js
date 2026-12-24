@@ -69,4 +69,53 @@ describe('HybridStrategy', () => {
         // Total: 1218.75.
         expect(strategy.breakdown.interest[0]).toBeCloseTo(1218.75, 1);
     });
+
+    test('should deduct scheduled BTL principal from coCash on repayment mortgage and honor 0 buyingCost', () => {
+        const input = {
+            personal: {
+                taxBand: 'basic',
+                liquidAssets: 200000,
+                isaBalance: 0,
+                monthlySavings: 1000,
+                rent: { current: 0, inflation: 0 },
+                stockGrowth: 0,
+                propertyGrowth: 0,
+                isFTB: false
+            },
+            home: {
+                active: true,
+                price: 200000,
+                depositPct: 10,
+                rate: 5.0,
+                term: 25,
+                repairRate: 0, serviceCharge: 0, buyingCost: 0, sellingCostPct: 0, renoCost: 0,
+                lodger: { active: false }
+            },
+            btl: {
+                active: true,
+                price: 150000,
+                depositPct: 25,
+                rateCompany: 5.0,
+                term: 25,
+                repairRate: 0, serviceCharge: 0, buyingCost: 0, sellingCostPct: 0,
+                rentYield: 5.0,
+                wrappers: { company: true },
+                mortgageType: 'repayment'
+            },
+            settings: {}
+        };
+        const rates = Engine.getTaxRates('basic');
+        const strategy = new Engine.HybridStrategy('Home+BTL Repay', input);
+
+        const btlPmt = Engine.calculateMortgage(112500, 5.0, 25);
+        const btlInterest = 112500 * (5.0 / 1200);
+        const btlScheduledPrincipal = btlPmt - btlInterest;
+        const btlIncome = (150000 * 0.05) / 12;
+        const profit = btlIncome - btlInterest;
+        const tax = Math.max(0, profit * rates.corp);
+
+        strategy.simulateMonth(0, input, rates);
+        expect(strategy.coCash).toBeCloseTo(profit - tax - btlScheduledPrincipal, 2);
+        expect(strategy.propBasisBTL).toBe(150000);
+    });
 });

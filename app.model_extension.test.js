@@ -196,5 +196,19 @@ describe('App Data Model Extensions', () => {
             
             expect(app.i.home.buyingCost).toBe(100); // Should stay custom
         });
+
+        test('Price change respects postWorkValueDirty flag', () => {
+            const priceWatcher = watchers['i.home.price'];
+
+            app.i.home.postWorkValue = 250000;
+            app.i.home.postWorkValueDirty = false;
+            priceWatcher(350000, 200000);
+            expect(app.i.home.postWorkValue).toBe(350000);
+
+            app.i.home.postWorkValue = 420000;
+            app.i.home.postWorkValueDirty = true;
+            priceWatcher(400000, 350000);
+            expect(app.i.home.postWorkValue).toBe(420000);
+        });
     });
 });

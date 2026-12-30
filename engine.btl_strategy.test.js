@@ -164,4 +164,47 @@ describe('BTLStrategy', () => {
         // With 0 growth, 0 selling fee, and 0 property gain, liquid net worth equals gross net worth
         expect(strategy.netWorthLiquid[0]).toBeCloseTo(strategy.netWorth[0], 2);
     });
+
+    test('includes BTL SDLT in propBasis and lowers exit CGT on appreciation', () => {
+        const input = {
+            personal: {
+                taxBand: 'higher',
+                liquidAssets: 200000,
+                isaBalance: 0,
+                monthlySavings: 0,
+                rent: { current: 0, inflation: 0 },
+                stockGrowth: 0,
+                propertyGrowth: 0,
+                isFTB: false
+            },
+            home: { active: false },
+            btl: {
+                active: true,
+                price: 200000,
+                depositPct: 25,
+                rentYield: 5.0,
+                repairRate: 0,
+                serviceCharge: 0,
+                buyingCost: 1500,
+                sellingCostPct: 0,
+                term: 25,
+                rateCompany: 5.0,
+                ratePersonal: 4.0,
+                wrappers: { company: false, personal: true },
+                mortgageType: 'interestOnly'
+            },
+            settings: { taxYear: '2026/27' }
+        };
+
+        const stamp = Engine.calculateStampDuty(200000, 'company', false);
+        const strategy = new Engine.BTLStrategy('BTL Basis', input, 'personal');
+        expect(strategy.propBasis).toBe(200000 + 1500 + stamp);
+
+        const rates = Engine.getTaxRates('higher', '2026/27');
+        strategy.houseValue = 260000;
+        strategy.calculateExit(1, input, rates);
+        const gainWithSdlt = 260000 - strategy.propBasis;
+        const expectedCgt = Math.max(0, gainWithSdlt - Engine.TAX_CONFIG.cgtAllowance) * rates.cgt;
+        expect(strategy.netWorth[0] - strategy.netWorthLiquid[0]).toBeCloseTo(expectedCgt, 2);
+    });
 });

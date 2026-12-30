@@ -1,9 +1,11 @@
 /**
  * @typedef {Object} TaxRates
- * @property {number} income - Income Tax Rate
+ * @property {number} income - General Income Tax Rate
+ * @property {number} propertyIncome - Property Income Tax Rate (Rent-a-Room excess, personal BTL)
+ * @property {number} section24Relief - Section 24 finance cost tax credit rate
  * @property {number} cgt - Capital Gains Tax Rate
  * @property {number} div - Dividend Tax Rate
- * @property {number} corp - Corporation Tax Rate
+ * @property {number} corp - Small Profits Corporation Tax Rate
  */
 
 /**
@@ -14,6 +16,7 @@
  * @property {number} monthlySavings - Monthly savings contribution (£)
  * @property {number} stockGrowth - Annual stock market growth (%)
  * @property {number} propertyGrowth - Annual property market growth (%)
+ * @property {number} [budgetGrowth] - Annual monthly budget/wage growth (%)
  * @property {boolean} [isFTB] - First Time Buyer status
  * @property {Object} rent
  * @property {number} rent.current - Current monthly rent (£)
@@ -74,6 +77,7 @@
  * @property {HomeConfig} home
  * @property {BTLConfig} btl
  * @property {Object} settings
+ * @property {string} [settings.taxYear]
  * @property {string} [settings.valuationMode]
  * @property {boolean} [settings.inflationAdjusted]
  * @property {boolean} [settings.stockCrash]
@@ -87,6 +91,8 @@
  * @property {number[]} netWorthLiquid - Array of annual Net Worth (Liquid)
  * @property {number[]} liquidHistory - Array of liquid assets over time
  * @property {number[]} deadMoney - Array of cumulative sunk costs
+ * @property {number[]} shortfallHistory - Cumulative unfunded monthly cashflow deficits
+ * @property {number | null} firstShortfallYear - First year an unfunded cashflow shortfall occurred
  * @property {Object} breakdown
  * @property {number[]} breakdown.interest
  * @property {number[]} breakdown.maintenance
@@ -119,6 +125,15 @@ const Engine = {};
  */
 
 /**
+ * @typedef {Object} CorpTaxConfig
+ * @property {number} smallProfitsLimit
+ * @property {number} mainRateLimit
+ * @property {number} smallRate
+ * @property {number} mainRate
+ * @property {number} marginalFraction
+ */
+
+/**
  * @typedef {Object} TaxConfig
  * @property {string} taxYear
  * @property {string} effectiveDate
@@ -127,37 +142,80 @@ const Engine = {};
  * @property {number} cgtAllowance
  * @property {number} rentARoomLimit
  * @property {number} section24ReliefRate
+ * @property {CorpTaxConfig} corpTax
  * @property {{additionalSurcharge: number, ftbZeroLimit: number, ftbMaxPrice: number, ftbRate: number, bands: SDLTBand[]}} sdlt
  * @property {{basic: TaxRates, higher: TaxRates, additional: TaxRates}} bands
  */
 
-/** @type {TaxConfig} */
-Engine.TAX_CONFIG = {
-    taxYear: '2026/27',
-    effectiveDate: 'April 2026',
-    sdltJurisdiction: 'England & Northern Ireland',
-    isaAnnualLimit: 20000,
-    cgtAllowance: 3000,
-    rentARoomLimit: 7500,
-    section24ReliefRate: 0.20,
-    sdlt: {
-        additionalSurcharge: 0.05,
-        ftbZeroLimit: 300000,
-        ftbMaxPrice: 500000,
-        ftbRate: 0.05,
-        bands: [
-            { limit: 125000, rate: 0.00 },
-            { limit: 250000, rate: 0.02 },
-            { limit: 925000, rate: 0.05 },
-            { limit: 1500000, rate: 0.10 },
-            { limit: Infinity, rate: 0.12 }
-        ]
+/** @type {CorpTaxConfig} */
+const UK_CORP_TAX = {
+    smallProfitsLimit: 50000,
+    mainRateLimit: 250000,
+    smallRate: 0.19,
+    mainRate: 0.25,
+    marginalFraction: 3 / 200
+};
+
+/** @type {{additionalSurcharge: number, ftbZeroLimit: number, ftbMaxPrice: number, ftbRate: number, bands: SDLTBand[]}} */
+const ENGLAND_NI_SDLT = {
+    additionalSurcharge: 0.05,
+    ftbZeroLimit: 300000,
+    ftbMaxPrice: 500000,
+    ftbRate: 0.05,
+    bands: [
+        { limit: 125000, rate: 0.00 },
+        { limit: 250000, rate: 0.02 },
+        { limit: 925000, rate: 0.05 },
+        { limit: 1500000, rate: 0.10 },
+        { limit: Infinity, rate: 0.12 }
+    ]
+};
+
+/** @type {Record<string, TaxConfig>} */
+Engine.TAX_REGIMES = {
+    '2026/27': {
+        taxYear: '2026/27',
+        effectiveDate: 'April 2026',
+        sdltJurisdiction: 'England & Northern Ireland',
+        isaAnnualLimit: 20000,
+        cgtAllowance: 3000,
+        rentARoomLimit: 7500,
+        section24ReliefRate: 0.20,
+        corpTax: UK_CORP_TAX,
+        sdlt: ENGLAND_NI_SDLT,
+        bands: {
+            basic: { income: 0.20, propertyIncome: 0.20, section24Relief: 0.20, cgt: 0.18, div: 0.1075, corp: 0.19 },
+            higher: { income: 0.40, propertyIncome: 0.40, section24Relief: 0.20, cgt: 0.24, div: 0.3575, corp: 0.19 },
+            additional: { income: 0.45, propertyIncome: 0.45, section24Relief: 0.20, cgt: 0.24, div: 0.3935, corp: 0.19 }
+        }
     },
-    bands: {
-        basic: { income: 0.20, cgt: 0.18, div: 0.1075, corp: 0.19 },
-        higher: { income: 0.40, cgt: 0.24, div: 0.3575, corp: 0.19 },
-        additional: { income: 0.45, cgt: 0.24, div: 0.3935, corp: 0.19 }
+    '2027/28': {
+        taxYear: '2027/28',
+        effectiveDate: 'April 2027 (Budget 2026)',
+        sdltJurisdiction: 'England & Northern Ireland',
+        isaAnnualLimit: 20000,
+        cgtAllowance: 3000,
+        rentARoomLimit: 7500,
+        section24ReliefRate: 0.24,
+        corpTax: UK_CORP_TAX,
+        sdlt: ENGLAND_NI_SDLT,
+        bands: {
+            basic: { income: 0.20, propertyIncome: 0.24, section24Relief: 0.24, cgt: 0.18, div: 0.1075, corp: 0.19 },
+            higher: { income: 0.40, propertyIncome: 0.44, section24Relief: 0.24, cgt: 0.24, div: 0.3575, corp: 0.19 },
+            additional: { income: 0.45, propertyIncome: 0.49, section24Relief: 0.24, cgt: 0.24, div: 0.3935, corp: 0.19 }
+        }
     }
+};
+
+/** @type {TaxConfig} */
+Engine.TAX_CONFIG = Engine.TAX_REGIMES['2026/27'];
+
+/**
+ * @param {string} [taxYear='2026/27']
+ * @returns {TaxConfig}
+ */
+Engine.getTaxConfig = function(taxYear = '2026/27') {
+    return Engine.TAX_REGIMES[taxYear] || Engine.TAX_REGIMES['2026/27'];
 };
 
 /**
@@ -211,6 +269,14 @@ Engine.Strategy = class Strategy {
         this.gia = 0;
         /** @type {number} */
         this.giaBasis = 0;
+
+        // Unfunded Cashflow Shortfall Tracking
+        /** @type {number} */
+        this.unfundedShortfall = 0;
+        /** @type {number[]} */
+        this.shortfallHistory = [];
+        /** @type {number | null} */
+        this.firstShortfallYear = null;
     }
 
     /**
@@ -249,10 +315,14 @@ Engine.Strategy = class Strategy {
      * @param {number} [breakdown.fees]
      */
     recordYear(gross, liquid, liquidity, dead, breakdown) {
-        this.netWorth.push(gross);
-        this.netWorthLiquid.push(liquid);
+        this.netWorth.push(gross - this.unfundedShortfall);
+        this.netWorthLiquid.push(liquid - this.unfundedShortfall);
         this.liquidHistory.push(liquidity);
         this.deadMoney.push(dead);
+        this.shortfallHistory.push(this.unfundedShortfall);
+        if (this.unfundedShortfall > 0 && this.firstShortfallYear === null) {
+            this.firstShortfallYear = this.netWorth.length;
+        }
         
         this.breakdown.interest.push(breakdown.interest || 0);
         this.breakdown.maintenance.push(breakdown.maintenance || 0);
@@ -281,7 +351,13 @@ Engine.Strategy = class Strategy {
                 this.gia = (this.gia - n) * stockM;
                 this.giaBasis = this.giaBasis * remainingRatio;
             } else {
-                this.isa = Math.max(0, this.isa - (n - this.gia)) * stockM;
+                const neededFromIsa = n - this.gia;
+                if (this.isa >= neededFromIsa) {
+                    this.isa = (this.isa - neededFromIsa) * stockM;
+                } else {
+                    this.unfundedShortfall += (neededFromIsa - this.isa);
+                    this.isa = 0;
+                }
                 this.gia = 0;
                 this.giaBasis = 0;
             }
@@ -325,11 +401,12 @@ Engine.RentStrategy = class RentStrategy extends Engine.Strategy {
         const rentInf = P.rent.inflation / 100;
         const rentY = P.rent.current * Math.pow(1 + rentInf, year - 1);
         
-        const totalMonthlyBudget = P.monthlySavings + P.rent.current;
+        const budgetGrowth = (P.budgetGrowth !== undefined ? P.budgetGrowth : (P.rent.inflation || 0)) / 100;
+        const totalMonthlyBudget = (P.monthlySavings + P.rent.current) * Math.pow(1 + budgetGrowth, year - 1);
         
         const stockGrowth = P.stockGrowth / 100;
         const isStockCrash = input.settings.stockCrash || false;
-        let stockM = (1 + stockGrowth / 12);
+        let stockM = Math.pow(Math.max(0, 1 + stockGrowth), 1 / 12);
         if (year === 1 && isStockCrash) stockM = Math.pow(0.7, 1/12);
 
         // Deduct rent
@@ -462,16 +539,17 @@ Engine.BuyStrategy = class BuyStrategy extends Engine.Strategy {
             if (l * 12 > Engine.TAX_CONFIG.rentARoomLimit) {
                 taxable = (l - Engine.TAX_CONFIG.rentARoomLimit / 12);
             }
-            let tax = Math.max(0, taxable * rates.income);
+            let tax = Math.max(0, taxable * rates.propertyIncome);
             netL = l - tax;
             this.cumulativeDead -= netL;
         }
         
         // 4. Invest Surplus
-        const totalMonthlyBudget = P.monthlySavings + P.rent.current;
+        const budgetGrowth = (P.budgetGrowth !== undefined ? P.budgetGrowth : (P.rent.inflation || 0)) / 100;
+        const totalMonthlyBudget = (P.monthlySavings + P.rent.current) * Math.pow(1 + budgetGrowth, year - 1);
         
         const isStockCrash = input.settings.stockCrash || false;
-        let stockM = (1 + stockGrowth / 12);
+        let stockM = Math.pow(Math.max(0, 1 + stockGrowth), 1 / 12);
         if (year === 1 && isStockCrash) stockM = Math.pow(0.7, 1/12);
         
         const surplus = totalMonthlyBudget - (step.totalPaid + maint - netL);
@@ -570,7 +648,7 @@ Engine.BTLStrategy = class BTLStrategy extends Engine.Strategy {
         /** @type {number} */
         this.houseValue = B.price;
         /** @type {number} */
-        this.propBasis = B.price + buyingCost;
+        this.propBasis = B.price + buyingCost + acq.stamp;
         
         const rate = (wrapperType === 'company') ? B.rateCompany : B.ratePersonal;
         
@@ -614,6 +692,7 @@ Engine.BTLStrategy = class BTLStrategy extends Engine.Strategy {
         const P = input.personal;
         const B = input.btl;
         const year = Math.floor(monthIndex / 12) + 1;
+        const taxYear = (input.settings && input.settings.taxYear) || '2026/27';
         
         const rentInf = P.rent.inflation / 100;
         const stockGrowth = P.stockGrowth / 100;
@@ -637,21 +716,22 @@ Engine.BTLStrategy = class BTLStrategy extends Engine.Strategy {
         const scheduledPrincipal = step.principal - step.extra;
 
         if (this.wrapperType === 'company') {
-            tax = Math.max(0, profit * rates.corp);
+            tax = profit > 0 ? Engine.calculateCorpTax(profit * 12, taxYear) / 12 : 0;
             this.coCash += (profit - tax - scheduledPrincipal);
         } else {
             let taxableProfit = btlIncome - maint;
-            let taxLiability = taxableProfit * rates.income;
-            let relief = step.interest * Engine.TAX_CONFIG.section24ReliefRate;
+            let taxLiability = taxableProfit * rates.propertyIncome;
+            let relief = step.interest * rates.section24Relief;
             tax = Math.max(0, taxLiability - relief);
         }
         
         this.cumulativeTax += tax;
         this.cumulativeDead += (rentY + step.interest + maint + tax - btlIncome);
         
-        const totalMonthlyBudget = P.monthlySavings + P.rent.current;
+        const budgetGrowth = (P.budgetGrowth !== undefined ? P.budgetGrowth : (P.rent.inflation || 0)) / 100;
+        const totalMonthlyBudget = (P.monthlySavings + P.rent.current) * Math.pow(1 + budgetGrowth, year - 1);
         const isStockCrash = input.settings.stockCrash || false;
-        let stockM = (1 + stockGrowth / 12);
+        let stockM = Math.pow(Math.max(0, 1 + stockGrowth), 1 / 12);
         if (year === 1 && isStockCrash) stockM = Math.pow(0.7, 1/12);
         
         let surplus = totalMonthlyBudget - rentY;
@@ -674,6 +754,7 @@ Engine.BTLStrategy = class BTLStrategy extends Engine.Strategy {
     calculateExit(year, input, rates) {
         const P = input.personal;
         const B = input.btl;
+        const taxYear = (input.settings && input.settings.taxYear) || '2026/27';
         
         const propGrowth = (P.propertyGrowth !== undefined ? P.propertyGrowth : 3.0) / 100;
         let propG = 1 + propGrowth;
@@ -688,7 +769,8 @@ Engine.BTLStrategy = class BTLStrategy extends Engine.Strategy {
             this.houseValue, this.debt, 
             type, rates, this.coCash, 
             (B.sellingCostPct ?? 1.5) / 100, 
-            this.propBasis
+            this.propBasis,
+            taxYear
         );
         
         const coCashAfterDiv = this.coCash > 0 ? this.coCash * (1 - rates.div) : this.coCash;
@@ -761,7 +843,7 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
         /** @type {number} */
         this.houseValueHome = H.renoCost > 0 ? (H.postWorkValue || H.price + H.renoCost) : H.price;
         /** @type {number} */
-        this.propBasisBTL = B.price + buyingCostBTL;
+        this.propBasisBTL = B.price + buyingCostBTL + acqB.stamp;
         /** @type {number} */
         this.propBasisHome = H.price + H.buyingCost + H.renoCost;
         
@@ -808,6 +890,7 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
         const H = input.home;
         const B = input.btl;
         const year = Math.floor(monthIndex / 12) + 1;
+        const taxYear = (input.settings && input.settings.taxYear) || '2026/27';
         
         const rentInf = P.rent.inflation / 100;
         const stockGrowth = P.stockGrowth / 100;
@@ -829,7 +912,7 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
         
         let btlIncome = this.houseValueBTL * (B.rentYield / 100) / 12;
         let profit = btlIncome - (step2.interest + m2);
-        let tax = Math.max(0, profit * rates.corp);
+        let tax = profit > 0 ? Engine.calculateCorpTax(profit * 12, taxYear) / 12 : 0;
         const scheduledPrincipalBTL = step2.principal - step2.extra;
         
         this.cumulativeTax += tax;
@@ -841,14 +924,15 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
         if (H.lodger && H.lodger.active && year <= H.lodger.years) {
              let l = H.lodger.income;
              let taxable = Math.max(0, l * 12 > Engine.TAX_CONFIG.rentARoomLimit ? (l - Engine.TAX_CONFIG.rentARoomLimit / 12) : 0);
-             let t = taxable * rates.income;
+             let t = taxable * rates.propertyIncome;
              netL = l - t;
              this.cumulativeDead -= netL;
         }
 
-        const totalMonthlyBudget = P.monthlySavings + P.rent.current;
+        const budgetGrowth = (P.budgetGrowth !== undefined ? P.budgetGrowth : (P.rent.inflation || 0)) / 100;
+        const totalMonthlyBudget = (P.monthlySavings + P.rent.current) * Math.pow(1 + budgetGrowth, year - 1);
         const isStockCrash = input.settings.stockCrash || false;
-        let stockM = (1 + stockGrowth / 12);
+        let stockM = Math.pow(Math.max(0, 1 + stockGrowth), 1 / 12);
         if (year === 1 && isStockCrash) stockM = Math.pow(0.7, 1/12);
         
         const surplus = totalMonthlyBudget - (step1.totalPaid + m1) - step2.extra + netL;
@@ -865,6 +949,7 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
         const H = input.home;
         const B = input.btl;
         const P = input.personal;
+        const taxYear = (input.settings && input.settings.taxYear) || '2026/27';
         
         const propGrowth = (P.propertyGrowth !== undefined ? P.propertyGrowth : 3.0) / 100;
         let propG = 1 + propGrowth;
@@ -889,7 +974,7 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
         let bProceeds = Math.max(0, this.houseValueBTL - bSellFee - this.debtBTL);
         const bGain = (this.houseValueBTL - bSellFee) - this.propBasisBTL;
         if (bGain > 0) {
-            bProceeds -= (bGain * rates.corp);
+            bProceeds -= Engine.calculateCorpTax(bGain, taxYear);
         }
         const bLiquid = Math.max(0, (bProceeds + this.coCash) * (1 - rates.div));
         
@@ -914,13 +999,28 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
 
 /**
  * @param {string} band - 'basic', 'higher', or 'additional'
+ * @param {string} [taxYear='2026/27']
  * @returns {TaxRates}
  */
-Engine.getTaxRates = function(band) {
-    const { bands } = Engine.TAX_CONFIG;
+Engine.getTaxRates = function(band, taxYear = '2026/27') {
+    const { bands } = Engine.getTaxConfig(taxYear);
     if (band === 'basic') return { ...bands.basic };
     if (band === 'higher') return { ...bands.higher };
     return { ...bands.additional };
+};
+
+/**
+ * UK Corporation Tax with HMRC marginal relief (19% <= £50k, 25% >= £250k, 26.5% marginal band).
+ * @param {number} annualProfit
+ * @param {string} [taxYear='2026/27']
+ * @returns {number}
+ */
+Engine.calculateCorpTax = function(annualProfit, taxYear = '2026/27') {
+    if (annualProfit <= 0) return 0;
+    const ct = Engine.getTaxConfig(taxYear).corpTax;
+    if (annualProfit <= ct.smallProfitsLimit) return annualProfit * ct.smallRate;
+    if (annualProfit >= ct.mainRateLimit) return annualProfit * ct.mainRate;
+    return (annualProfit * ct.mainRate) - ((ct.mainRateLimit - annualProfit) * ct.marginalFraction);
 };
 
 /**
@@ -1016,9 +1116,10 @@ Engine.calculateMortgageStep = function(debt, rate, scheduledPayment, overpaymen
  * @param {number} [cashCo] - Cash inside Ltd Co
  * @param {number} [sellCostPct] - Selling cost percentage (decimal)
  * @param {number} [propBasis] - Base cost for CGT
+ * @param {string} [taxYear='2026/27'] - Tax regime key
  * @returns {{gross: number, liquid: number}}
  */
-Engine.getExitVal = function(isa, gia, giaBasis, houseV, debt, type, rates, cashCo=0, sellCostPct=0.015, propBasis=0) {
+Engine.getExitVal = function(isa, gia, giaBasis, houseV, debt, type, rates, cashCo=0, sellCostPct=0.015, propBasis=0, taxYear='2026/27') {
     const stockGross = isa + gia;
     const propGross = Math.max(0, houseV - debt);
     const coGross = cashCo;
@@ -1041,7 +1142,7 @@ Engine.getExitVal = function(isa, gia, giaBasis, houseV, debt, type, rates, cash
         let proceeds = Math.max(0, houseV - sellFee - debt);
         const gain = (houseV - sellFee) - propBasis; 
         if (gain > 0) {
-            const corpTax = gain * rates.corp;
+            const corpTax = Engine.calculateCorpTax(gain, taxYear);
             proceeds -= corpTax;
         }
         const totalCoCash = proceeds + cashCo;
@@ -1073,7 +1174,8 @@ Engine.simulateStrategies = function(V) {
     const P = V.personal;
     const H = V.home;
     const B = V.btl;
-    const rates = Engine.getTaxRates(P.taxBand);
+    const taxYear = (V.settings && V.settings.taxYear) || '2026/27';
+    const rates = Engine.getTaxRates(P.taxBand, taxYear);
     const years = 40;
 
     /** @type {(name: string) => any} */
@@ -1083,6 +1185,8 @@ Engine.simulateStrategies = function(V) {
         netWorthLiquid: Array(years).fill(0),
         liquidHistory: Array(years).fill(0),
         deadMoney: Array(years).fill(0),
+        shortfallHistory: Array(years).fill(0),
+        firstShortfallYear: null,
         breakdown: { interest: [], maintenance: [], tax: [], rent: [], fees: [] },
         totalInterest: []
     });
@@ -1252,6 +1356,9 @@ Engine.adjustForInflation = function(nominalResults, ratePct) {
 
         if (Array.isArray(strat.deadMoney)) {
             strat.deadMoney = deflateCumulative(strat.deadMoney, day0Fees);
+        }
+        if (Array.isArray(strat.shortfallHistory)) {
+            strat.shortfallHistory = strat.shortfallHistory.map((/** @type {number} */ v, /** @type {number} */ i) => adjust(v, i + 1));
         }
 
         if (strat.breakdown) {

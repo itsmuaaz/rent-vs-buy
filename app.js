@@ -9,7 +9,7 @@ function calculatorLogic() {
     const getDefaults = () => ({
         personal: {
             liquidAssets: 45000, isaBalance: 20000, monthlySavings: 1000,
-            stockGrowth: 7.0, propertyGrowth: 3.0, taxBand: 'higher',
+            stockGrowth: 7.0, propertyGrowth: 3.0, budgetGrowth: 3.0, taxBand: 'higher',
             rent: { current: 1250, inflation: 3 },
             isFTB: true
         },
@@ -29,8 +29,30 @@ function calculatorLogic() {
             buyingCost: 3000, sellingCostPct: 1.5, overpayment: 0,
             mortgageType: 'interestOnly'
         },
-        settings: { valuationMode: 'liquid', stockCrash: false, propCrash: false, inflationAdjusted: false }
+        settings: { taxYear: '2026/27', valuationMode: 'liquid', stockCrash: false, propCrash: false, inflationAdjusted: false }
     });
+
+    const encodeBase64Utf8 = (str) => {
+        const bytes = new TextEncoder().encode(str);
+        let bin = '';
+        for (let idx = 0; idx < bytes.length; idx++) {
+            bin += String.fromCharCode(bytes[idx]);
+        }
+        return btoa(bin);
+    };
+
+    const decodeBase64Utf8 = (b64) => {
+        const bin = atob(b64);
+        try {
+            const bytes = new Uint8Array(bin.length);
+            for (let idx = 0; idx < bin.length; idx++) {
+                bytes[idx] = bin.charCodeAt(idx);
+            }
+            return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch {
+            return bin;
+        }
+    };
 
     const mergeWithDefaults = (raw) => {
         const base = getDefaults();
@@ -61,15 +83,22 @@ function calculatorLogic() {
 
     return {
         // View State
-        activeTab: 'personal', // 'personal', 'home', 'btl'
         simYears: 10,
         inspectorYear: 10,
         valuationMode: 'liquid',
-        copied: false,
+        shareStatus: '', // '', 'copied', 'url-updated'
         lockedBudget: true,
-        isSyncing: false,
         ignoreWatch: false,
-        taxConfig: (typeof Engine !== 'undefined' && Engine.TAX_CONFIG) ? Engine.TAX_CONFIG : null,
+
+        get copied() {
+            return this.shareStatus === 'copied';
+        },
+
+        get taxConfig() {
+            return (typeof Engine !== 'undefined' && Engine.getTaxConfig)
+                ? Engine.getTaxConfig(this.i.settings.taxYear)
+                : null;
+        },
         
         get totalBudget() {
             return (this.i.personal.rent.current || 0) + (this.i.personal.monthlySavings || 0);
@@ -95,18 +124,6 @@ function calculatorLogic() {
              if (price > 0) {
                  this.i.btl.rentYield = ((val * 12) / price) * 100;
              }
-        },
-
-        syncInputs(val, callback) {
-            if (this.isSyncing) return;
-            this.isSyncing = true;
-            callback(val);
-            // Defer releasing the lock until Alpine processes the reactive queue
-            if (this.$nextTick) {
-                this.$nextTick(() => { this.isSyncing = false; });
-            } else {
-                setTimeout(() => { this.isSyncing = false; }, 20);
-            }
         },
         
         // Audit State
@@ -193,28 +210,31 @@ function calculatorLogic() {
                 }
             };
             const json = JSON.stringify(shareData);
-            const b64 = btoa(json);
+            const b64 = encodeBase64Utf8(json);
             const url = new URL(window.location);
             url.searchParams.set('data', b64);
             
             try {
                 await navigator.clipboard.writeText(url.toString());
-                this.copied = true;
-                setTimeout(() => this.copied = false, 2000);
+                this.shareStatus = 'copied';
+                setTimeout(() => { this.shareStatus = ''; }, 2000);
             } catch (err) {
                 console.error('Failed to copy: ', err);
-                alert("Could not copy to clipboard. URL updated in address bar.");
-                window.history.replaceState(null, '', url.toString());
+                if (window.history && window.history.replaceState) {
+                    window.history.replaceState(null, '', url.toString());
+                }
+                this.shareStatus = 'url-updated';
+                setTimeout(() => { this.shareStatus = ''; }, 2500);
             }
         },
 
         init() {
-            console.log('App v2026.2.0 Loaded - UK 2026/27 Tax Rules Active');
+            console.log('App v2026.3.0 Loaded - UK 2026/27 & 2027/28 Tax Rules Active');
             // Priority 1: Load from URL (Share Link)
             const params = new URLSearchParams(window.location.search);
             if (params.has('data')) {
                 try {
-                    const json = atob(params.get('data'));
+                    const json = decodeBase64Utf8(params.get('data'));
                     const parsed = JSON.parse(json);
                     
                     // Backward Compatibility: Old links just stored 'i' directly
@@ -366,14 +386,6 @@ function calculatorLogic() {
             };
         },
 
-        calculateDebounced() {
-            if (this.calcTimer) clearTimeout(this.calcTimer);
-            this.calcTimer = setTimeout(() => {
-                this.calculate();
-                this.save();
-            }, 300);
-        },
-
         calculateMatrixDebounced() {
             if (this.matrixTimer) clearTimeout(this.matrixTimer);
             this.matrixTimer = setTimeout(() => { this.calculateMatrix(); }, 500);
@@ -424,6 +436,30 @@ function calculatorLogic() {
                 }
             }
             return errs;
+        },
+
+        get cashflowWarnings() {
+            if (!this.results) return [];
+            const r = this.results;
+            const idx = this.simYears - 1;
+            const active = [
+                { name: 'Rent', s: r.stratA, show: true },
+                { name: 'Buy Home', s: r.stratB, show: r.possibleB && this.i.home.active },
+                { name: 'Buy Home + Lodger', s: r.stratC, show: r.possibleB && this.i.home.active && this.i.home.lodger.active },
+                { name: 'BTL (Ltd Co)', s: r.stratD, show: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company },
+                { name: 'BTL (Personal)', s: r.stratE, show: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal },
+                { name: 'Home + BTL', s: r.stratF, show: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company }
+            ].filter(item => item.show && item.s && Array.isArray(item.s.shortfallHistory));
+
+            const warnings = [];
+            active.forEach(({ name, s }) => {
+                const shortfall = s.shortfallHistory[idx] || 0;
+                if (shortfall > 0) {
+                    const firstYr = s.firstShortfallYear || this.simYears;
+                    warnings.push(`${name} runs out of monthly budget in Year ${firstYr} (£${Math.round(shortfall / 1000).toLocaleString()}k unfunded by Year ${this.simYears}).`);
+                }
+            });
+            return warnings;
         },
 
         get homeStats() {
@@ -686,14 +722,15 @@ function calculatorLogic() {
             if (!this.results) return [];
             const y = this.inspectorYear - 1;
             const r = this.results;
+            const getShortfall = (strat) => (strat && Array.isArray(strat.shortfallHistory)) ? (strat.shortfallHistory[y] || 0) : 0;
             const list = [
-                {name: 'Rent', nw: this.getNW(r.stratA, y), liq: r.stratA.liquidHistory[y], int: r.stratA.totalInterest[y], code: 'A', type: 'Rent', visible: true},
-                {name: 'Buy Home', nw: this.getNW(r.stratB, y), liq: r.stratB.liquidHistory[y], int: r.stratB.totalInterest[y], code: 'B', type: 'Buy', visible: r.possibleB && this.i.home.active},
-                {name: 'Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], code: 'C', type: 'Buy', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
-                {name: 'BTL (Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], code: 'D', type: 'Inv', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
-                {name: 'BTL (Pers)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], code: 'E', type: 'Inv', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
-                {name: 'Home+BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], code: 'F', type: 'Mix', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
-            ].filter(s => s.visible).map(s => ({...s, eq: s.nw - s.liq}));
+                {name: 'Rent', nw: this.getNW(r.stratA, y), liq: r.stratA.liquidHistory[y], int: r.stratA.totalInterest[y], shortfall: getShortfall(r.stratA), firstShortfallYear: r.stratA.firstShortfallYear || null, code: 'A', type: 'Rent', visible: true},
+                {name: 'Buy Home', nw: this.getNW(r.stratB, y), liq: r.stratB.liquidHistory[y], int: r.stratB.totalInterest[y], shortfall: getShortfall(r.stratB), firstShortfallYear: r.stratB.firstShortfallYear || null, code: 'B', type: 'Buy', visible: r.possibleB && this.i.home.active},
+                {name: 'Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], shortfall: getShortfall(r.stratC), firstShortfallYear: r.stratC.firstShortfallYear || null, code: 'C', type: 'Buy', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
+                {name: 'BTL (Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], shortfall: getShortfall(r.stratD), firstShortfallYear: r.stratD.firstShortfallYear || null, code: 'D', type: 'Inv', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
+                {name: 'BTL (Pers)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], shortfall: getShortfall(r.stratE), firstShortfallYear: r.stratE.firstShortfallYear || null, code: 'E', type: 'Inv', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
+                {name: 'Home+BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], shortfall: getShortfall(r.stratF), firstShortfallYear: r.stratF.firstShortfallYear || null, code: 'F', type: 'Mix', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
+            ].filter(s => s.visible).map(s => ({...s, eq: (s.nw + s.shortfall) - s.liq}));
 
             const max = Math.max(...list.map(s=>s.nw)), min = Math.min(...list.map(s=>s.nw));
             return list.map(s => {
@@ -702,7 +739,7 @@ function calculatorLogic() {
                 let badgeClass = (s.nw === max) ? 'text-green-700 bg-green-200' : 'text-red-700 bg-red-200';
                 
                 let equityLabel = (s.type === 'Rent') ? '📉 Exit Tax' : '🏠 Equity';
-                let equityVal = (s.type === 'Rent') ? Math.max(0, s.liq - s.nw) : (s.nw - s.liq);
+                let equityVal = (s.type === 'Rent') ? Math.max(0, s.liq - (s.nw + s.shortfall)) : ((s.nw + s.shortfall) - s.liq);
                 
                 return { ...s, highlightClass, badge, badgeClass, equityLabel, equityVal };
             });

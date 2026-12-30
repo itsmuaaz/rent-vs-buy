@@ -37,7 +37,7 @@ This project follows a strict **"Engine vs. Dashboard"** separation of concerns.
 This is a financial tool. A math error is worse than a crash.
 *   **Before** touching `engine.js`: Understand the tax rule you are changing.
 *   **After** touching `engine.js`: Run `npm test` immediately.
-*   **Golden Snapshots:** The tests contain "Magic Numbers" (e.g., Year 10 Net Worth = 449,087). These are the Gold Standard. If your change alters these numbers, you MUST verify if the change is intentional (a fix) or accidental (a bug).
+*   **Golden Snapshots:** The tests contain "Magic Numbers" (e.g., Year 10 Rent liquid net worth = `304,300.50` with `3%` budget growth and exact `8%` APY compounding). These are the Gold Standard. If your change alters these numbers, you MUST verify if the change is intentional (a fix) or accidental (a bug).
 
 ### 2. Separation of Concerns
 *   **IF** you are fixing a calculation (e.g., "Stamp duty is wrong"):
@@ -75,13 +75,14 @@ This is a financial tool. A math error is worse than a crash.
 *   `app.test.js`: Jest test suite for UI controller logic.
 *   `index.html`: Main UI. Imports `engine.js`, `audit.js`.
 *   `.husky/pre-commit`: Ensures tests pass before commit.
+*   `.github/workflows/ci.yml`: Runs `npm run typecheck` and `npm test` on `main` pushes and PRs.
 *   `jsconfig.json`: Configuration for TypeScript checkJs.
 
 ## 🚧 Active Development Context
 
-*   **Current Track:** Concluded: Type Safety Infrastructure
-*   **Source of Truth:** For active development tasks and roadmap, refer strictly to `conductor/tracks.md` and `conductor/plan.md`.
-*   **Note:** Do NOT rely on this file for project status; use Conductor tools.
+*   **Completed:** Phase 1 (P0 bugfixes & UK 2026/27 tax alignment, PR #1 merged as `5326c57`).
+*   **Current Phase:** Phase 2 — Model Realism & Engineering Hygiene (2026/27 & 2027/28 tax regimes, marginal UK Corporation Tax, budget growth inflation, exact APY compounding, BTL SDLT in cost basis, cashflow shortfall warnings, CI workflow).
+*   **Source of Truth:** For active development tasks and roadmap, refer to `conductor/tracks.md`, `conductor/plan.md`, and the project audit/context artifacts.
 
 ---
 *Created by Gemini for Gemini. adhere strictly to these protocols.*

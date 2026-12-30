@@ -70,8 +70,8 @@ describe('Simulation Verification (New Asset Model)', () => {
         const input = buildState();
         const data = Engine.simulateStrategies(input);
         
-        // Baseline ~252k (24% CGT) + £720 relief from £3k Allowance
-        expect(data.stratA.netWorthLiquid[9]).toBeCloseTo(252707.88, 1);
+        // Re-baselined in Phase 2: 3% annual budget growth + exact 8.00% effective APY stock compounding
+        expect(data.stratA.netWorthLiquid[9]).toBeCloseTo(304300.5, 1);
     });
 
     test('Buy Strategy: Liquid < Gross due to Fees', () => {
@@ -580,5 +580,98 @@ describe('P0 Regression Tests (2026/27 Tax, Basis, Real Terms, Matrix)', () => {
 
         expect(mGross.rows[2][2].val).not.toBeCloseTo(mLiquid.rows[2][2].val, 0);
         expect(Math.abs(mReal.rows[2][2].val)).toBeLessThan(Math.abs(mLiquid.rows[2][2].val));
+    });
+});
+
+describe('Phase 2 Regression Tests (2027/28 Regime, Marginal Corp Tax, Budget Growth, APY, Shortfalls)', () => {
+    test('TAX_REGIMES exposes 2027/28 Budget 2026 property income tax rates and Section 24 relief', () => {
+        expect(Engine.TAX_REGIMES['2026/27'].bands.higher.propertyIncome).toBe(0.40);
+        expect(Engine.TAX_REGIMES['2026/27'].bands.higher.section24Relief).toBe(0.20);
+        expect(Engine.getTaxRates('basic', '2027/28').propertyIncome).toBe(0.24);
+        expect(Engine.getTaxRates('higher', '2027/28').propertyIncome).toBe(0.44);
+        expect(Engine.getTaxRates('additional', '2027/28').propertyIncome).toBe(0.49);
+        expect(Engine.getTaxRates('higher', '2027/28').section24Relief).toBe(0.24);
+
+        const base26 = buildState({
+            personal: { liquidAssets: 120000, taxBand: 'higher' },
+            home: { active: true, price: 300000, renoCost: 0, lodger: { active: true, income: 1000, years: 10 } },
+            btl: { active: true, price: 200000, depositPct: 25, rentYield: 6.0, wrappers: { personal: true, company: false } },
+            settings: { taxYear: '2026/27' }
+        });
+        const base27 = JSON.parse(JSON.stringify(base26));
+        base27.settings.taxYear = '2027/28';
+
+        const r26 = Engine.simulateStrategies(base26);
+        const r27 = Engine.simulateStrategies(base27);
+
+        expect(r27.stratC.netWorth[9]).toBeLessThan(r26.stratC.netWorth[9]);
+        expect(r27.stratE.netWorth[9]).toBeLessThan(r26.stratE.netWorth[9]);
+        expect(r27.stratE.breakdown.tax[9]).toBeGreaterThan(r26.stratE.breakdown.tax[9]);
+    });
+
+    test('calculateCorpTax implements HMRC marginal relief bands (19% / 26.5% / 25%)', () => {
+        expect(Engine.calculateCorpTax(0)).toBe(0);
+        expect(Engine.calculateCorpTax(50000)).toBeCloseTo(9500, 2);
+        expect(Engine.calculateCorpTax(150000)).toBeCloseTo(36000, 2);
+        expect(Engine.calculateCorpTax(250000)).toBeCloseTo(62500, 2);
+        expect(Engine.calculateCorpTax(300000)).toBeCloseTo(75000, 2);
+
+        // Ltd Co exit gain > £50k pays strictly more than flat 19%
+        const gain = 150000;
+        const ratesNoDiv = { ...Engine.getTaxRates('higher'), div: 0 };
+        const exitWithMarginal = Engine.getExitVal(0, 0, 0, 300000, 0, 'company', ratesNoDiv, 0, 0, 150000, '2026/27');
+        const flat19Exit = 300000 - gain * 0.19;
+        expect(exitWithMarginal.liquid).toBeLessThan(flat19Exit);
+        expect(300000 - exitWithMarginal.liquid).toBeCloseTo(36000, 2);
+    });
+
+    test('Budget inflation increases long-term Rent wealth vs fixed nominal budget', () => {
+        const inflating = buildState({ personal: { budgetGrowth: 3.0, rent: { current: 1500, inflation: 3.0 }, monthlySavings: 1000 } });
+        const fixed = buildState({ personal: { budgetGrowth: 0.0, rent: { current: 1500, inflation: 3.0 }, monthlySavings: 1000 } });
+
+        const rInflating = Engine.simulateStrategies(inflating).stratA.netWorthLiquid[39];
+        const rFixed = Engine.simulateStrategies(fixed).stratA.netWorthLiquid[39];
+
+        expect(rInflating).toBeGreaterThan(rFixed + 500000);
+    });
+
+    test('Stock compounding uses exact effective APY', () => {
+        const input = buildState({
+            personal: {
+                liquidAssets: 10000,
+                isaBalance: 10000,
+                monthlySavings: 0,
+                rent: { current: 0, inflation: 0 },
+                budgetGrowth: 0,
+                stockGrowth: 8.0
+            }
+        });
+        const res = Engine.simulateStrategies(input);
+        expect(res.stratA.netWorth[0]).toBeCloseTo(10800.00, 2);
+        expect(res.stratA.netWorthLiquid[0]).toBeCloseTo(10800.00, 2);
+    });
+
+    test('Unfunded cashflow shortfalls are tracked, lower net worth, and deflate in real terms', () => {
+        const input = buildState({
+            personal: {
+                liquidAssets: 1000,
+                isaBalance: 0,
+                monthlySavings: 0,
+                rent: { current: 2000, inflation: 5.0 },
+                budgetGrowth: 0,
+                stockGrowth: 0
+            }
+        });
+        const res = Engine.simulateStrategies(input);
+        expect(res.stratA.firstShortfallYear).toBe(2);
+        expect(res.stratA.shortfallHistory[0]).toBe(0);
+        expect(res.stratA.shortfallHistory[1]).toBeGreaterThan(0);
+        expect(res.stratA.shortfallHistory[9]).toBeGreaterThan(res.stratA.shortfallHistory[1]);
+        expect(res.stratA.netWorth[1]).toBeLessThan(0);
+        expect(res.stratA.netWorthLiquid[1]).toBeLessThan(0);
+
+        const real = Engine.adjustForInflation(res, 5.0);
+        expect(real.stratA.shortfallHistory[9]).toBeLessThan(res.stratA.shortfallHistory[9]);
+        expect(real.stratA.netWorth[9] + real.stratA.shortfallHistory[9]).toBeCloseTo(0, 2);
     });
 });

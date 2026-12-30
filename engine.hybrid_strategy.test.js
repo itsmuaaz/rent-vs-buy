@@ -116,6 +116,60 @@ describe('HybridStrategy', () => {
 
         strategy.simulateMonth(0, input, rates);
         expect(strategy.coCash).toBeCloseTo(profit - tax - btlScheduledPrincipal, 2);
-        expect(strategy.propBasisBTL).toBe(150000);
+        expect(strategy.propBasisBTL).toBe(150000 + Engine.calculateStampDuty(150000, 'company', false));
+    });
+
+    test('includes BTL SDLT in propBasisBTL and reduces exit Corporation Tax on gains', () => {
+        const input = {
+            personal: {
+                taxBand: 'higher',
+                liquidAssets: 300000,
+                isaBalance: 0,
+                monthlySavings: 1000,
+                rent: { current: 0, inflation: 0 },
+                stockGrowth: 0,
+                propertyGrowth: 0,
+                isFTB: false
+            },
+            home: {
+                active: true,
+                price: 200000,
+                depositPct: 10,
+                rate: 5.0,
+                term: 25,
+                repairRate: 0, serviceCharge: 0, buyingCost: 0, sellingCostPct: 0, renoCost: 0,
+                lodger: { active: false }
+            },
+            btl: {
+                active: true,
+                price: 150000,
+                depositPct: 25,
+                rateCompany: 5.0,
+                term: 25,
+                repairRate: 0, serviceCharge: 0, buyingCost: 1000, sellingCostPct: 0,
+                rentYield: 5.0,
+                wrappers: { company: true },
+                mortgageType: 'interestOnly'
+            },
+            settings: { taxYear: '2026/27' }
+        };
+
+        const btlStamp = Engine.calculateStampDuty(150000, 'company', false);
+        const strategy = new Engine.HybridStrategy('Home+BTL Basis', input);
+        expect(strategy.propBasisBTL).toBe(150000 + 1000 + btlStamp);
+
+        // Force appreciation above basis to confirm exit Corp Tax is computed on gain net of SDLT
+        const rates = Engine.getTaxRates('higher', '2026/27');
+        strategy.houseValueBTL = 250000;
+        strategy.calculateExit(1, input, rates);
+        const gainWithSdlt = Math.max(0, 250000 - strategy.propBasisBTL);
+        const gainWithoutSdlt = Math.max(0, 250000 - 151000);
+        const expectedTaxWithSdlt = Engine.calculateCorpTax(gainWithSdlt, '2026/27');
+        const taxWithoutSdlt = Engine.calculateCorpTax(gainWithoutSdlt, '2026/27');
+        expect(expectedTaxWithSdlt).toBeLessThan(taxWithoutSdlt);
+        const btlGross = (strategy.houseValueBTL - strategy.debtBTL) + strategy.coCash;
+        const btlProceedsAfterCorpTax = (strategy.houseValueBTL - strategy.debtBTL) - expectedTaxWithSdlt;
+        const btlLiquid = Math.max(0, (btlProceedsAfterCorpTax + strategy.coCash) * (1 - rates.div));
+        expect(strategy.netWorth[0] - strategy.netWorthLiquid[0]).toBeCloseTo(btlGross - btlLiquid, 2);
     });
 });

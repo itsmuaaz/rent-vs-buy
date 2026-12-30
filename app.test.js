@@ -234,3 +234,125 @@ describe('App Controller Logic (app.js)', () => {
         expect(app.matrix).toBeNull();
     });
 });
+
+describe('Phase 2 UI & Audit Tests', () => {
+    let app;
+
+    beforeEach(() => {
+        global.window.location = { href: 'https://example.com/', search: '', toString: () => 'https://example.com/' };
+        global.window.history = { replaceState: jest.fn() };
+        global.alert = jest.fn();
+        global.navigator = { clipboard: { writeText: jest.fn().mockResolvedValue(undefined) } };
+
+        app = calculatorLogic();
+        app.$watch = jest.fn();
+        app.updateCharts = jest.fn();
+        app.calculateMatrixDebounced = jest.fn();
+    });
+
+    test('taxConfig getter updates reactively when settings.taxYear changes', () => {
+        expect(app.taxConfig.taxYear).toBe('2026/27');
+        expect(app.taxConfig.bands.higher.propertyIncome).toBe(0.40);
+        expect(app.taxConfig.section24ReliefRate).toBe(0.20);
+
+        app.i.settings.taxYear = '2027/28';
+        expect(app.taxConfig.taxYear).toBe('2027/28');
+        expect(app.taxConfig.bands.higher.propertyIncome).toBe(0.44);
+        expect(app.taxConfig.section24ReliefRate).toBe(0.24);
+    });
+
+    test('cashflowWarnings is empty on defaults and populates on budget exhaustion', () => {
+        app.calculate();
+        expect(app.cashflowWarnings).toEqual([]);
+
+        app.i.home.active = false;
+        app.i.personal.budgetGrowth = 0;
+        app.i.personal.monthlySavings = 0;
+        app.i.personal.liquidAssets = 1000;
+        app.i.personal.isaBalance = 0;
+        app.i.personal.rent.current = 2000;
+        app.i.personal.rent.inflation = 5;
+        app.simYears = 10;
+        app.calculate();
+
+        expect(app.cashflowWarnings.length).toBeGreaterThan(0);
+        expect(app.cashflowWarnings[0]).toContain('Rent runs out of monthly budget in Year 2');
+    });
+
+    test('inspectorData exposes shortfall without distorting Rent Exit Tax', () => {
+        app.i.home.active = false;
+        app.i.personal.budgetGrowth = 0;
+        app.i.personal.monthlySavings = 0;
+        app.i.personal.liquidAssets = 1000;
+        app.i.personal.isaBalance = 0;
+        app.i.personal.rent.current = 2000;
+        app.i.personal.rent.inflation = 5;
+        app.simYears = 10;
+        app.inspectorYear = 10;
+        app.calculate();
+
+        const rentCard = app.inspectorData.find(c => c.code === 'A');
+        expect(rentCard).toBeDefined();
+        expect(rentCard.shortfall).toBeGreaterThan(0);
+        expect(rentCard.liq).toBe(0);
+        expect(rentCard.equityLabel).toBe('📉 Exit Tax');
+        expect(rentCard.equityVal).toBe(0);
+    });
+
+    test('UTF-8 share link round-trips cleanly and falls back to URL update without alert', async () => {
+        jest.useFakeTimers();
+        try {
+            app.i.settings.taxYear = '2027/28';
+            app.i.personal.budgetGrowth = 2.5;
+            app.i.personal.customNote = 'Café £500 🏡';
+
+            await app.copyLink();
+            expect(app.shareStatus).toBe('copied');
+            expect(global.navigator.clipboard.writeText).toHaveBeenCalledTimes(1);
+            const copiedUrl = global.navigator.clipboard.writeText.mock.calls[0][0];
+            expect(global.alert).not.toHaveBeenCalled();
+
+            // Fallback path when clipboard rejects
+            global.navigator.clipboard.writeText.mockRejectedValueOnce(new Error('denied'));
+            await app.copyLink();
+            expect(app.shareStatus).toBe('url-updated');
+            expect(global.window.history.replaceState).toHaveBeenCalledTimes(1);
+            expect(global.alert).not.toHaveBeenCalled();
+
+            // Restore in a fresh controller instance
+            const parsedUrl = new URL(copiedUrl);
+            global.window.location = { href: parsedUrl.href, search: parsedUrl.search, toString: () => parsedUrl.href };
+            const restored = calculatorLogic();
+            restored.$watch = jest.fn();
+            restored.updateCharts = jest.fn();
+            restored.calculateMatrixDebounced = jest.fn();
+            restored.init();
+
+            expect(restored.i.settings.taxYear).toBe('2027/28');
+            expect(restored.i.personal.budgetGrowth).toBe(2.5);
+            expect(restored.i.personal.customNote).toBe('Café £500 🏡');
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('audit.js reflects exact APY formula, 2027/28 Section 24 rates, and BTL SDLT basis', () => {
+        const invItem = app.auditData.find(x => x.id === 'investment');
+        expect(invItem.formula).toContain('(1 + Annual_Rate)^(1/12)');
+        expect(app.getProof(invItem)).toContain('APY');
+
+        app.i.settings.taxYear = '2027/28';
+        app.i.personal.taxBand = 'higher';
+        app.i.btl.active = true;
+        app.i.btl.wrappers.company = false;
+        app.i.btl.wrappers.personal = true;
+        const btlItem = app.auditData.find(x => x.id === 'strat_btl');
+        const btlProof = app.getProof(btlItem);
+        expect(btlProof).toContain('2027/28');
+        expect(btlProof).toContain('44%');
+        expect(btlProof).toContain('24%');
+
+        const cgtItem = app.auditData.find(x => x.id === 'cgt');
+        expect(app.getProof(cgtItem)).toContain('BTL acquisition cost basis includes purchase price, buying fees, and SDLT');
+    });
+});

@@ -55,7 +55,7 @@ AuditLogic.dictionary = [
                     </div>
 
                     <div class="text-xs text-gray-500">
-                        *Rent increases annually by ${fmt.bold(P.rent.inflation + '%')}, gradually reducing your surplus over time.
+                        *Rent increases annually by ${fmt.bold(P.rent.inflation + '%')} and your monthly budget grows by ${fmt.bold((P.budgetGrowth !== undefined ? P.budgetGrowth : P.rent.inflation) + '%')} per year.
                     </div>
                 </div>
             `
@@ -129,8 +129,9 @@ AuditLogic.dictionary = [
             
             const P = state.personal;
             const eng = getEngine();
-            const cfg = eng.TAX_CONFIG;
-            const rates = eng.getTaxRates(P.taxBand);
+            const taxYear = (state.settings && state.settings.taxYear) || '2026/27';
+            const cfg = eng.getTaxConfig(taxYear);
+            const rates = eng.getTaxRates(P.taxBand, taxYear);
             
             // Logic Branching: Company vs Personal
             // We explain the one that is active (or prefer Company if both active for brevity, or list both?)
@@ -157,32 +158,30 @@ AuditLogic.dictionary = [
             let taxExplainer = '';
             
             if (isCompany) {
-                // Corp Tax
-                // Profit = Rent - Interest - Maint (Interest IS deductible)
-                // Note: For Corp Tax, we deduct INTEREST, not capital repayment.
-                // If Repayment mortgage, profit is still Rent - Interest - Maint.
+                // Corp Tax (HMRC marginal relief bands: 19% <= £50k, 26.5% marginal £50k-£250k, 25% >= £250k)
                 const profit = rentIncome - interest - maint;
-                tax = Math.max(0, profit * rates.corp);
+                tax = profit > 0 ? eng.calculateCorpTax(profit * 12, taxYear) / 12 : 0;
+                const effPct = profit > 0 ? ((tax / profit) * 100).toFixed(1) : '19.0';
                 taxExplainer = `
                     <div class="text-xs bg-slate-50 p-2 rounded border border-slate-200 mt-1">
-                        <strong>Corporation Tax (${rates.corp*100}%):</strong><br>
+                        <strong>Corporation Tax (effective ${effPct}%, 19% up to £50k, 26.5% marginal £50k–£250k, 25% above £250k):</strong><br>
                         Rent (${fmt.money(rentIncome)}) - Interest (${fmt.money(interest)}) - Maint (${fmt.money(maint)}) = Profit (${fmt.money(profit)})<br>
                         Tax = ${fmt.money(tax)}
                     </div>`;
             } else {
                 // Section 24 (Personal)
-                // Profit = Rent - Maint (Interest NOT deductible)
                 const taxableProfit = rentIncome - maint;
-                const taxLiability = taxableProfit * rates.income;
-                const reliefRate = cfg.section24ReliefRate;
-                const relief = interest * reliefRate;
+                const propRatePct = Math.round(rates.propertyIncome * 100);
+                const reliefRatePct = Math.round(rates.section24Relief * 100);
+                const taxLiability = taxableProfit * rates.propertyIncome;
+                const relief = interest * rates.section24Relief;
                 tax = Math.max(0, taxLiability - relief);
                 
                 taxExplainer = `
                     <div class="text-xs bg-slate-50 p-2 rounded border border-slate-200 mt-1">
-                        <strong>Section 24 Calculation:</strong><br>
-                        1. Tax on Revenue: (${fmt.money(rentIncome)} - ${fmt.money(maint)}) × ${rates.income*100}% = ${fmt.money(taxLiability)}<br>
-                        2. Finance Credit: Interest (${fmt.money(interest)}) × ${Math.round(reliefRate * 100)}% = ${fmt.money(relief)}<br>
+                        <strong>Section 24 Calculation (${cfg.taxYear}):</strong><br>
+                        1. Tax on Revenue: (${fmt.money(rentIncome)} - ${fmt.money(maint)}) × ${propRatePct}% = ${fmt.money(taxLiability)}<br>
+                        2. Finance Credit: Interest (${fmt.money(interest)}) × ${reliefRatePct}% = ${fmt.money(relief)}<br>
                         3. Net Tax = ${fmt.money(tax)}
                     </div>`;
             }
@@ -220,33 +219,34 @@ AuditLogic.dictionary = [
         id: 'investment',
         category: 'Math',
         title: 'Investment Growth (Compound)',
-        formula: 'Balance_Next = (Balance_Current + Contribution) × (1 + Monthly_Rate)',
-        description: 'How your Stocks & Shares portfolio grows every month.',
+        formula: 'Balance_Next = (Balance_Current + Contribution) × (1 + Annual_Rate)^(1/12)',
+        description: 'How your Stocks & Shares portfolio grows every month using exact effective annual compounding.',
         explain: (state) => {
             const growth = state.personal.stockGrowth;
-            const monthlyRate = growth / 100 / 12;
+            const multiplier = Math.pow(Math.max(0, 1 + growth / 100), 1 / 12);
             const exampleStart = 10000;
-            const exampleEnd = exampleStart * (1 + monthlyRate);
+            const exampleEnd = exampleStart * multiplier;
+            const effectiveApy = (Math.pow(multiplier, 12) - 1) * 100;
             
             return (
                 `<div class="space-y-2">
-                    <p class="text-sm">We convert your Annual Growth Rate (${fmt.bold(growth + '%')}) into a Monthly Multiplier.</p>
+                    <p class="text-sm">We convert your Annual Growth Rate (${fmt.bold(growth + '%')}) into an exact effective Monthly Multiplier.</p>
                     
                     <div class="bg-slate-100 p-3 rounded font-mono text-sm border border-slate-200">
-                        Multiplier = 1 + (${growth}% / 12)<br>
-                        Multiplier = ${1 + monthlyRate}
+                        Multiplier = (1 + ${growth}%)^(1/12)<br>
+                        Multiplier = ${multiplier.toFixed(6)}
                     </div>
                     
                     <div class="text-sm">
                         <strong>Example:</strong> If you start the month with ${fmt.money(exampleStart)}:
                         <br>
-                        Result = ${fmt.money(exampleStart)} × ${ (1+monthlyRate).toFixed(6) }
+                        Result = ${fmt.money(exampleStart)} × ${multiplier.toFixed(6)}
                         <br>
                         New Balance = <strong>${fmt.moneyPrecise(exampleEnd)}</strong>
                     </div>
                     
                     <div class="text-xs text-gray-500 mt-2">
-                        *This compounds 12 times a year. Effectively ${( (Math.pow(1+monthlyRate, 12) - 1) * 100 ).toFixed(2)}% APY.
+                        *Compounded 12 times a year, this equals exactly ${effectiveApy.toFixed(2)}% APY.
                     </div>
                 </div>
             `
@@ -372,12 +372,13 @@ AuditLogic.dictionary = [
         description: 'Tax on profit from selling assets (BTL Property or Shares).',
         explain: (state) => {
             const eng = getEngine();
-            const cfg = eng.TAX_CONFIG;
+            const taxYear = (state.settings && state.settings.taxYear) || '2026/27';
+            const cfg = eng.getTaxConfig(taxYear);
             const band = state.personal.taxBand;
-            const rates = eng.getTaxRates(band);
-            const ratePct = (rates.cgt * 100).toFixed(0) + '%';
-            const basicCgtPct = (cfg.bands.basic.cgt * 100).toFixed(0) + '%';
-            const higherCgtPct = (cfg.bands.higher.cgt * 100).toFixed(0) + '%';
+            const rates = eng.getTaxRates(band, taxYear);
+            const ratePct = Math.round(rates.cgt * 100) + '%';
+            const basicCgtPct = Math.round(cfg.bands.basic.cgt * 100) + '%';
+            const higherCgtPct = Math.round(cfg.bands.higher.cgt * 100) + '%';
             
             return (
                 `<div class="mb-2 text-sm">
@@ -387,6 +388,7 @@ AuditLogic.dictionary = [
                     <li>Annual Allowance: ${fmt.bold(fmt.money(cfg.cgtAllowance))} (Tax Free)</li>
                     <li>Your Effective Rate: ${fmt.bold(ratePct)} (on excess)</li>
                     <li>Residential Property &amp; Shares: ${fmt.bold(basicCgtPct)} (basic) / ${fmt.bold(higherCgtPct)} (higher &amp; additional)</li>
+                    <li>BTL acquisition cost basis includes purchase price, buying fees, and SDLT.</li>
                 </ul>
             `
             );

@@ -1,3 +1,25 @@
+const encodeBase64Utf8 = (str) => {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let idx = 0; idx < bytes.length; idx++) {
+        bin += String.fromCharCode(bytes[idx]);
+    }
+    return btoa(bin);
+};
+
+const decodeBase64Utf8 = (b64) => {
+    const bin = atob(b64);
+    try {
+        const bytes = new Uint8Array(bin.length);
+        for (let idx = 0; idx < bin.length; idx++) {
+            bytes[idx] = bin.charCodeAt(idx);
+        }
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+        return bin;
+    }
+};
+
 // Core Logic (Testable)
 function calculatorLogic() {
     // --- Closure State (Non-Reactive) ---
@@ -32,52 +54,101 @@ function calculatorLogic() {
         settings: { taxYear: '2026/27', valuationMode: 'liquid', stockCrash: false, propCrash: false, inflationAdjusted: false }
     });
 
-    const encodeBase64Utf8 = (str) => {
-        const bytes = new TextEncoder().encode(str);
-        let bin = '';
-        for (let idx = 0; idx < bytes.length; idx++) {
-            bin += String.fromCharCode(bytes[idx]);
-        }
-        return btoa(bin);
+    const ALLOWED_TAX_BANDS = ['basic', 'higher', 'additional'];
+    const ALLOWED_TAX_YEARS = ['2026/27', '2027/28'];
+    const ALLOWED_MORTGAGE_TYPES = ['interestOnly', 'repayment'];
+    const ALLOWED_VALUATION_MODES = ['liquid', 'gross'];
+
+    const escapeHtml = (val) => String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const toFiniteNum = (val, fallback, min = -Infinity, max = Infinity) => {
+        if (val === undefined || val === null || val === '') return fallback;
+        const n = Number(val);
+        if (!Number.isFinite(n)) return fallback;
+        return Math.min(max, Math.max(min, n));
     };
 
-    const decodeBase64Utf8 = (b64) => {
-        const bin = atob(b64);
-        try {
-            const bytes = new Uint8Array(bin.length);
-            for (let idx = 0; idx < bin.length; idx++) {
-                bytes[idx] = bin.charCodeAt(idx);
-            }
-            return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        } catch {
-            return bin;
-        }
-    };
+    const toBool = (val, fallback) => (typeof val === 'boolean' ? val : fallback);
+    const toEnum = (val, allowed, fallback) => (allowed.includes(val) ? val : fallback);
 
     const mergeWithDefaults = (raw) => {
         const base = getDefaults();
         if (!raw || typeof raw !== 'object') return base;
-        const p = raw.personal || {};
-        const h = raw.home || {};
-        const b = raw.btl || {};
-        const s = raw.settings || {};
+        const p = (raw.personal && typeof raw.personal === 'object') ? raw.personal : {};
+        const pr = (p.rent && typeof p.rent === 'object') ? p.rent : {};
+        const h = (raw.home && typeof raw.home === 'object') ? raw.home : {};
+        const hl = (h.lodger && typeof h.lodger === 'object') ? h.lodger : {};
+        const b = (raw.btl && typeof raw.btl === 'object') ? raw.btl : {};
+        const bw = (b.wrappers && typeof b.wrappers === 'object') ? b.wrappers : {};
+        const s = (raw.settings && typeof raw.settings === 'object') ? raw.settings : {};
+
         return {
             personal: {
-                ...base.personal,
-                ...p,
-                rent: { ...base.personal.rent, ...(p.rent || {}) }
+                liquidAssets: toFiniteNum(p.liquidAssets, base.personal.liquidAssets, 0),
+                isaBalance: toFiniteNum(p.isaBalance, base.personal.isaBalance, 0),
+                monthlySavings: toFiniteNum(p.monthlySavings, base.personal.monthlySavings, 0),
+                stockGrowth: toFiniteNum(p.stockGrowth, base.personal.stockGrowth, -99, 100),
+                propertyGrowth: toFiniteNum(p.propertyGrowth, base.personal.propertyGrowth, -99, 100),
+                budgetGrowth: toFiniteNum(p.budgetGrowth, base.personal.budgetGrowth, -99, 100),
+                taxBand: toEnum(p.taxBand, ALLOWED_TAX_BANDS, base.personal.taxBand),
+                rent: {
+                    current: toFiniteNum(pr.current, base.personal.rent.current, 0),
+                    inflation: toFiniteNum(pr.inflation, base.personal.rent.inflation, -99, 100)
+                },
+                isFTB: toBool(p.isFTB, base.personal.isFTB)
             },
             home: {
-                ...base.home,
-                ...h,
-                lodger: { ...base.home.lodger, ...(h.lodger || {}) }
+                active: toBool(h.active, base.home.active),
+                price: toFiniteNum(h.price, base.home.price, 0),
+                depositPct: toFiniteNum(h.depositPct, base.home.depositPct, 0, 100),
+                term: toFiniteNum(h.term, base.home.term, 1, 100),
+                rate: toFiniteNum(h.rate, base.home.rate, 0, 100),
+                repairRate: toFiniteNum(h.repairRate, base.home.repairRate, 0, 100),
+                serviceCharge: toFiniteNum(h.serviceCharge, base.home.serviceCharge, 0),
+                buyingCost: toFiniteNum(h.buyingCost, base.home.buyingCost, 0),
+                sellingCostPct: toFiniteNum(h.sellingCostPct, base.home.sellingCostPct, 0, 100),
+                renoCost: toFiniteNum(h.renoCost, base.home.renoCost, 0),
+                postWorkValue: toFiniteNum(h.postWorkValue, base.home.postWorkValue, 0),
+                overpayment: toFiniteNum(h.overpayment, base.home.overpayment, 0),
+                lodger: {
+                    active: toBool(hl.active, base.home.lodger.active),
+                    income: toFiniteNum(hl.income, base.home.lodger.income, 0),
+                    years: toFiniteNum(hl.years, base.home.lodger.years, 0, 100)
+                },
+                buyingCostDirty: toBool(h.buyingCostDirty, base.home.buyingCostDirty),
+                postWorkValueDirty: toBool(h.postWorkValueDirty, base.home.postWorkValueDirty)
             },
             btl: {
-                ...base.btl,
-                ...b,
-                wrappers: { ...base.btl.wrappers, ...(b.wrappers || {}) }
+                active: toBool(b.active, base.btl.active),
+                price: toFiniteNum(b.price, base.btl.price, 0),
+                depositPct: toFiniteNum(b.depositPct, base.btl.depositPct, 0, 100),
+                term: toFiniteNum(b.term, base.btl.term, 1, 100),
+                ratePersonal: toFiniteNum(b.ratePersonal, base.btl.ratePersonal, 0, 100),
+                rateCompany: toFiniteNum(b.rateCompany, base.btl.rateCompany, 0, 100),
+                repairRate: toFiniteNum(b.repairRate, base.btl.repairRate, 0, 100),
+                serviceCharge: toFiniteNum(b.serviceCharge, base.btl.serviceCharge, 0),
+                rentYield: toFiniteNum(b.rentYield, base.btl.rentYield, 0, 100),
+                wrappers: {
+                    personal: toBool(bw.personal, base.btl.wrappers.personal),
+                    company: toBool(bw.company, base.btl.wrappers.company)
+                },
+                buyingCost: toFiniteNum(b.buyingCost, base.btl.buyingCost, 0),
+                sellingCostPct: toFiniteNum(b.sellingCostPct, base.btl.sellingCostPct, 0, 100),
+                overpayment: toFiniteNum(b.overpayment, base.btl.overpayment, 0),
+                mortgageType: toEnum(b.mortgageType, ALLOWED_MORTGAGE_TYPES, base.btl.mortgageType)
             },
-            settings: { ...base.settings, ...s }
+            settings: {
+                taxYear: toEnum(s.taxYear, ALLOWED_TAX_YEARS, base.settings.taxYear),
+                valuationMode: toEnum(s.valuationMode, ALLOWED_VALUATION_MODES, base.settings.valuationMode),
+                stockCrash: toBool(s.stockCrash, base.settings.stockCrash),
+                propCrash: toBool(s.propCrash, base.settings.propCrash),
+                inflationAdjusted: toBool(s.inflationAdjusted, base.settings.inflationAdjusted)
+            }
         };
     };
 
@@ -87,11 +158,25 @@ function calculatorLogic() {
         inspectorYear: 10,
         valuationMode: 'liquid',
         shareStatus: '', // '', 'copied', 'url-updated'
+        shareStatusTimer: null,
         lockedBudget: true,
         ignoreWatch: false,
 
         get copied() {
             return this.shareStatus === 'copied';
+        },
+
+        formatCurrencyK(val) {
+            const num = Number(val) || 0;
+            const roundedK = Math.round(num / 1000);
+            if (roundedK < 0) return `-£${Math.abs(roundedK).toLocaleString()}k`;
+            return `£${roundedK.toLocaleString()}k`;
+        },
+
+        formatShortfall(val) {
+            const num = Math.max(0, Number(val) || 0);
+            if (num > 0 && num < 1000) return `£${Math.round(num).toLocaleString()}`;
+            return `£${Math.round(num / 1000).toLocaleString()}k`;
         },
 
         get taxConfig() {
@@ -135,7 +220,7 @@ function calculatorLogic() {
                 return item.explain(this.i);
             } catch (e) {
                 console.error("Audit Proof Error", e);
-                return `<div class="text-red-600">Error: ${e.message}</div>`;
+                return `<div class="text-red-600">Error: ${escapeHtml(e.message)}</div>`;
             }
         },
         
@@ -161,6 +246,8 @@ function calculatorLogic() {
 
         applyPreset(type) {
             const defaults = getDefaults(); 
+            // Preserve the user's selected tax regime across presets
+            defaults.settings.taxYear = toEnum(this.i.settings.taxYear, ALLOWED_TAX_YEARS, '2026/27');
             // Reset common fields
             defaults.home.active = true;
             defaults.btl.active = false;
@@ -213,18 +300,27 @@ function calculatorLogic() {
             const b64 = encodeBase64Utf8(json);
             const url = new URL(window.location);
             url.searchParams.set('data', b64);
+
+            if (this.shareStatusTimer) {
+                clearTimeout(this.shareStatusTimer);
+                this.shareStatusTimer = null;
+            }
             
             try {
                 await navigator.clipboard.writeText(url.toString());
                 this.shareStatus = 'copied';
-                setTimeout(() => { this.shareStatus = ''; }, 2000);
+                this.shareStatusTimer = setTimeout(() => { this.shareStatus = ''; this.shareStatusTimer = null; }, 2000);
             } catch (err) {
                 console.error('Failed to copy: ', err);
-                if (window.history && window.history.replaceState) {
-                    window.history.replaceState(null, '', url.toString());
+                try {
+                    if (window.history && window.history.replaceState) {
+                        window.history.replaceState(null, '', url.toString());
+                    }
+                } catch (_) {
+                    // Ignore SecurityError when opened via file://
                 }
                 this.shareStatus = 'url-updated';
-                setTimeout(() => { this.shareStatus = ''; }, 2500);
+                this.shareStatusTimer = setTimeout(() => { this.shareStatus = ''; this.shareStatusTimer = null; }, 2500);
             }
         },
 
@@ -238,16 +334,18 @@ function calculatorLogic() {
                     const parsed = JSON.parse(json);
                     
                     // Backward Compatibility: Old links just stored 'i' directly
-                    if (parsed.personal) {
+                    if (parsed && typeof parsed === 'object' && parsed.personal) {
                         this.i = mergeWithDefaults(parsed);
                     } 
                     // New Format: Includes view state
-                    else if (parsed.i) {
+                    else if (parsed && typeof parsed === 'object' && parsed.i) {
                         this.i = mergeWithDefaults(parsed.i);
-                        if (parsed.view) {
-                            if (parsed.view.simYears) this.simYears = parsed.view.simYears;
-                            if (parsed.view.inspectorYear) this.inspectorYear = parsed.view.inspectorYear;
-                            if (parsed.view.valuationMode) this.valuationMode = parsed.view.valuationMode;
+                        if (parsed.view && typeof parsed.view === 'object') {
+                            const rawSim = toFiniteNum(parsed.view.simYears, this.simYears, 1, 40);
+                            this.simYears = Math.round(rawSim);
+                            const rawInsp = toFiniteNum(parsed.view.inspectorYear, this.inspectorYear, 1, this.simYears);
+                            this.inspectorYear = Math.round(rawInsp);
+                            this.valuationMode = toEnum(parsed.view.valuationMode, ALLOWED_VALUATION_MODES, this.valuationMode);
                         }
                     }
                 } catch(e) { console.error("URL Load Error", e); }
@@ -255,7 +353,7 @@ function calculatorLogic() {
             // Priority 2: Load from LocalStorage
             else {
                 const saved = localStorage.getItem('rentVsBuyData_v3');
-                if (saved) { try { const parsed = JSON.parse(saved); if(parsed.personal) this.i = mergeWithDefaults(parsed); } catch(e){} }
+                if (saved) { try { const parsed = JSON.parse(saved); if(parsed && parsed.personal) this.i = mergeWithDefaults(parsed); } catch(e){} }
             }
             
             this.lockedTotal = this.i.personal.rent.current + this.i.personal.monthlySavings;
@@ -454,9 +552,21 @@ function calculatorLogic() {
             const warnings = [];
             active.forEach(({ name, s }) => {
                 const shortfall = s.shortfallHistory[idx] || 0;
+                const peakShortfall = Array.isArray(s.peakShortfallHistory) ? (s.peakShortfallHistory[idx] || 0) : shortfall;
+                const firstYr = s.firstShortfallYear || this.simYears;
                 if (shortfall > 0) {
-                    const firstYr = s.firstShortfallYear || this.simYears;
-                    warnings.push(`${name} runs out of monthly budget in Year ${firstYr} (£${Math.round(shortfall / 1000).toLocaleString()}k unfunded by Year ${this.simYears}).`);
+                    warnings.push(`${name} runs out of monthly budget in Year ${firstYr} (${this.formatShortfall(shortfall)} unfunded by Year ${this.simYears}).`);
+                } else if (peakShortfall > 0) {
+                    warnings.push(`${name} ran out of monthly budget in Year ${firstYr} (peaked at ${this.formatShortfall(peakShortfall)}, later repaid by Year ${this.simYears}).`);
+                }
+
+                const coShortfall = Array.isArray(s.coShortfallHistory) ? (s.coShortfallHistory[idx] || 0) : 0;
+                const peakCoShortfall = Array.isArray(s.peakCoShortfallHistory) ? (s.peakCoShortfallHistory[idx] || 0) : coShortfall;
+                const firstCoYr = s.firstCoShortfallYear || this.simYears;
+                if (coShortfall > 0) {
+                    warnings.push(`${name} company cashflow turns negative in Year ${firstCoYr} (${this.formatShortfall(coShortfall)} company deficit by Year ${this.simYears} — requires director cash injection).`);
+                } else if (peakCoShortfall > 0) {
+                    warnings.push(`${name} company cashflow dipped negative in Year ${firstCoYr} (peaked at ${this.formatShortfall(peakCoShortfall)}, later covered by Year ${this.simYears}).`);
                 }
             });
             return warnings;
@@ -606,12 +716,12 @@ function calculatorLogic() {
             
             if (baseline) {
                 html += `<div class="p-3 bg-indigo-50 border border-indigo-100 rounded-lg">
-                            At Year ${this.inspectorYear}, <strong>${winner.name}</strong> results in a Net Worth of ${fmt(winner.nw)}.
+                            At Year ${Number(this.inspectorYear) || 1}, <strong>${winner.name}</strong> results in a Net Worth of ${fmt(winner.nw)}.
                             Compared to <strong>${baseline.name}</strong> (${fmt(baseline.nw)}), you are better off by ${fmt(winner.nw - baseline.nw)}.
                          </div>`;
             } else {
                  html += `<div class="p-3 bg-indigo-50 border border-indigo-100 rounded-lg">
-                            At Year ${this.inspectorYear}, <strong>${winner.name}</strong> results in a Net Worth of ${fmt(winner.nw)}.
+                            At Year ${Number(this.inspectorYear) || 1}, <strong>${winner.name}</strong> results in a Net Worth of ${fmt(winner.nw)}.
                          </div>`;
             }
 
@@ -652,7 +762,8 @@ function calculatorLogic() {
 
         get headlineHTML() {
             if (!this.results) return '<h2>Calculating...</h2>';
-            const idx = this.inspectorYear - 1;
+            const dispYear = Number(this.inspectorYear) || 1;
+            const idx = dispYear - 1;
             const r = this.results;
             const strats = [
                 {name: 'Rent', val: this.getNW(r.stratA, idx), interest: 0, code: 'A', type: 'Rent', show: true},
@@ -686,7 +797,7 @@ function calculatorLogic() {
                 const runnerUp = strats[1];
                 const diff = winner.val - (runnerUp ? runnerUp.val : 0);
                 title = `Renting is the Wealthier Choice 🏖️ ${badge}`;
-                desc = `At Year ${this.inspectorYear}, projected to be <strong>£${Math.round(diff/1000)}k wealthier</strong> than ${runnerUp ? runnerUp.name : 'buying'}.`;
+                desc = `At Year ${dispYear}, projected to be <strong>£${Math.round(diff/1000)}k wealthier</strong> than ${runnerUp ? runnerUp.name : 'buying'}.`;
                 subtext = `You avoided mortgage interest and buying costs. Investing the surplus returns more.`;
 
                 // Reality Check Logic
@@ -701,9 +812,10 @@ function calculatorLogic() {
 
             } else {
                 const diff = winner.val - rentVal;
+                const safePropGrowth = Number(this.i.personal.propertyGrowth) || 0;
                 title = `${winner.name} Wins 🏡 ${badge}`;
-                desc = `At Year ${this.inspectorYear}, projected to make you <strong>£${Math.round(diff/1000)}k wealthier</strong> than Renting.`;
-                subtext = `Although you paid interest, the property equity growth and leverage outweighed it. (Assumes ${this.i.personal.propertyGrowth}% growth)`;
+                desc = `At Year ${dispYear}, projected to make you <strong>£${Math.round(diff/1000)}k wealthier</strong> than Renting.`;
+                subtext = `Although you paid interest, the property equity growth and leverage outweighed it. (Assumes ${safePropGrowth}% growth)`;
             }
             return `<div class="flex flex-col gap-2">
                         <div class="flex flex-col md:flex-row md:items-center gap-4">
@@ -723,13 +835,14 @@ function calculatorLogic() {
             const y = this.inspectorYear - 1;
             const r = this.results;
             const getShortfall = (strat) => (strat && Array.isArray(strat.shortfallHistory)) ? (strat.shortfallHistory[y] || 0) : 0;
+            const getCoShortfall = (strat) => (strat && Array.isArray(strat.coShortfallHistory)) ? (strat.coShortfallHistory[y] || 0) : 0;
             const list = [
-                {name: 'Rent', nw: this.getNW(r.stratA, y), liq: r.stratA.liquidHistory[y], int: r.stratA.totalInterest[y], shortfall: getShortfall(r.stratA), firstShortfallYear: r.stratA.firstShortfallYear || null, code: 'A', type: 'Rent', visible: true},
-                {name: 'Buy Home', nw: this.getNW(r.stratB, y), liq: r.stratB.liquidHistory[y], int: r.stratB.totalInterest[y], shortfall: getShortfall(r.stratB), firstShortfallYear: r.stratB.firstShortfallYear || null, code: 'B', type: 'Buy', visible: r.possibleB && this.i.home.active},
-                {name: 'Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], shortfall: getShortfall(r.stratC), firstShortfallYear: r.stratC.firstShortfallYear || null, code: 'C', type: 'Buy', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
-                {name: 'BTL (Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], shortfall: getShortfall(r.stratD), firstShortfallYear: r.stratD.firstShortfallYear || null, code: 'D', type: 'Inv', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
-                {name: 'BTL (Pers)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], shortfall: getShortfall(r.stratE), firstShortfallYear: r.stratE.firstShortfallYear || null, code: 'E', type: 'Inv', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
-                {name: 'Home+BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], shortfall: getShortfall(r.stratF), firstShortfallYear: r.stratF.firstShortfallYear || null, code: 'F', type: 'Mix', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
+                {name: 'Rent', nw: this.getNW(r.stratA, y), liq: r.stratA.liquidHistory[y], int: r.stratA.totalInterest[y], shortfall: getShortfall(r.stratA), coShortfall: getCoShortfall(r.stratA), firstShortfallYear: r.stratA.firstShortfallYear || null, firstCoShortfallYear: r.stratA.firstCoShortfallYear || null, code: 'A', type: 'Rent', visible: true},
+                {name: 'Buy Home', nw: this.getNW(r.stratB, y), liq: r.stratB.liquidHistory[y], int: r.stratB.totalInterest[y], shortfall: getShortfall(r.stratB), coShortfall: getCoShortfall(r.stratB), firstShortfallYear: r.stratB.firstShortfallYear || null, firstCoShortfallYear: r.stratB.firstCoShortfallYear || null, code: 'B', type: 'Buy', visible: r.possibleB && this.i.home.active},
+                {name: 'Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], shortfall: getShortfall(r.stratC), coShortfall: getCoShortfall(r.stratC), firstShortfallYear: r.stratC.firstShortfallYear || null, firstCoShortfallYear: r.stratC.firstCoShortfallYear || null, code: 'C', type: 'Buy', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
+                {name: 'BTL (Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], shortfall: getShortfall(r.stratD), coShortfall: getCoShortfall(r.stratD), firstShortfallYear: r.stratD.firstShortfallYear || null, firstCoShortfallYear: r.stratD.firstCoShortfallYear || null, code: 'D', type: 'Inv', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
+                {name: 'BTL (Pers)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], shortfall: getShortfall(r.stratE), coShortfall: getCoShortfall(r.stratE), firstShortfallYear: r.stratE.firstShortfallYear || null, firstCoShortfallYear: r.stratE.firstCoShortfallYear || null, code: 'E', type: 'Inv', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
+                {name: 'Home+BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], shortfall: getShortfall(r.stratF), coShortfall: getCoShortfall(r.stratF), firstShortfallYear: r.stratF.firstShortfallYear || null, firstCoShortfallYear: r.stratF.firstCoShortfallYear || null, code: 'F', type: 'Mix', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
             ].filter(s => s.visible).map(s => ({...s, eq: (s.nw + s.shortfall) - s.liq}));
 
             const max = Math.max(...list.map(s=>s.nw)), min = Math.min(...list.map(s=>s.nw));
@@ -956,4 +1069,4 @@ document.addEventListener('alpine:init', () => {
 });
 
 // Export for Testing
-if (typeof module !== 'undefined') module.exports = { calculatorLogic };
+if (typeof module !== 'undefined') module.exports = { calculatorLogic, encodeBase64Utf8, decodeBase64Utf8 };

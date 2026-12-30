@@ -18,7 +18,7 @@ global.Alpine = {
 };
 
 // Import App Logic
-const { calculatorLogic } = require('./app');
+const { calculatorLogic, encodeBase64Utf8, decodeBase64Utf8 } = require('./app');
 
 describe('App Controller Logic (app.js)', () => {
     let app;
@@ -299,12 +299,20 @@ describe('Phase 2 UI & Audit Tests', () => {
         expect(rentCard.equityVal).toBe(0);
     });
 
-    test('UTF-8 share link round-trips cleanly and falls back to URL update without alert', async () => {
+    test('UTF-8 Base64 helpers, legacy Latin-1 fallback, and share link round-trip without alert', async () => {
         jest.useFakeTimers();
         try {
+            // Direct UTF-8 round-trip (non-ASCII + emoji)
+            const sample = JSON.stringify({ note: 'Café £500 🏡' });
+            expect(decodeBase64Utf8(encodeBase64Utf8(sample))).toBe(sample);
+            // Legacy Latin-1 fallback (raw btoa of £ = 0xA3 is invalid UTF-8)
+            const latin1 = '£500';
+            expect(decodeBase64Utf8(btoa(latin1))).toBe(latin1);
+
             app.i.settings.taxYear = '2027/28';
             app.i.personal.budgetGrowth = 2.5;
-            app.i.personal.customNote = 'Café £500 🏡';
+            app.simYears = 25;
+            app.valuationMode = 'gross';
 
             await app.copyLink();
             expect(app.shareStatus).toBe('copied');
@@ -312,12 +320,17 @@ describe('Phase 2 UI & Audit Tests', () => {
             const copiedUrl = global.navigator.clipboard.writeText.mock.calls[0][0];
             expect(global.alert).not.toHaveBeenCalled();
 
-            // Fallback path when clipboard rejects
+            // Fallback path when clipboard rejects (including replaceState failure handling)
             global.navigator.clipboard.writeText.mockRejectedValueOnce(new Error('denied'));
             await app.copyLink();
             expect(app.shareStatus).toBe('url-updated');
             expect(global.window.history.replaceState).toHaveBeenCalledTimes(1);
             expect(global.alert).not.toHaveBeenCalled();
+
+            global.navigator.clipboard.writeText.mockRejectedValueOnce(new Error('denied'));
+            global.window.history.replaceState.mockImplementationOnce(() => { throw new Error('SecurityError'); });
+            await expect(app.copyLink()).resolves.toBeUndefined();
+            expect(app.shareStatus).toBe('url-updated');
 
             // Restore in a fresh controller instance
             const parsedUrl = new URL(copiedUrl);
@@ -330,20 +343,140 @@ describe('Phase 2 UI & Audit Tests', () => {
 
             expect(restored.i.settings.taxYear).toBe('2027/28');
             expect(restored.i.personal.budgetGrowth).toBe(2.5);
-            expect(restored.i.personal.customNote).toBe('Café £500 🏡');
+            expect(restored.simYears).toBe(25);
+            expect(restored.valuationMode).toBe('gross');
         } finally {
             jest.useRealTimers();
         }
     });
 
-    test('audit.js reflects exact APY formula, 2027/28 Section 24 rates, and BTL SDLT basis', () => {
+    test('H3: malicious ?data= share link payload is strictly sanitized against XSS', () => {
+        const malicious = {
+            i: {
+                personal: {
+                    budgetGrowth: '<img src=x onerror=alert(1)>',
+                    taxBand: '<img src=x onerror=alert(2)>',
+                    propertyGrowth: '<script>alert(3)</script>',
+                    liquidAssets: 100000
+                },
+                home: { active: true, price: 300000, depositPct: 10 },
+                settings: { taxYear: '<svg onload=alert(4)>' }
+            },
+            view: {
+                simYears: '999<img src=x>',
+                inspectorYear: '<img src=x onerror=alert(5)>',
+                valuationMode: 'invalid'
+            }
+        };
+        const b64 = encodeBase64Utf8(JSON.stringify(malicious));
+        const url = `https://example.com/?data=${encodeURIComponent(b64)}`;
+        global.window.location = { href: url, search: `?data=${encodeURIComponent(b64)}`, toString: () => url };
+
+        const restored = calculatorLogic();
+        restored.$watch = jest.fn();
+        restored.updateCharts = jest.fn();
+        restored.calculateMatrixDebounced = jest.fn();
+        restored.init();
+        restored.calculate();
+
+        expect(restored.i.personal.budgetGrowth).toBe(3.0);
+        expect(restored.i.personal.taxBand).toBe('higher');
+        expect(restored.i.personal.propertyGrowth).toBe(3.0);
+        expect(restored.i.settings.taxYear).toBe('2026/27');
+        expect(restored.simYears).toBe(10);
+        expect(restored.inspectorYear).toBe(10);
+        expect(restored.valuationMode).toBe('liquid');
+
+        const rentAudit = restored.getProof(restored.auditData.find(x => x.id === 'strat_rent'));
+        const cgtAudit = restored.getProof(restored.auditData.find(x => x.id === 'cgt'));
+        [rentAudit, cgtAudit, restored.headlineHTML, restored.narrativeHTML].forEach(html => {
+            expect(html).not.toContain('<img');
+            expect(html).not.toContain('<script');
+            expect(html).not.toContain('<svg');
+        });
+    });
+
+    test('M1, M3 & M6: formats small shortfalls & negative currency, surfaces Ltd Co deficits and recovered shortfalls, and preserves taxYear across presets', () => {
+        expect(app.formatShortfall(200)).toBe('£200');
+        expect(app.formatShortfall(1500)).toBe('£2k');
+        expect(app.formatCurrencyK(-1933000)).toBe('-£1,933k');
+        expect(app.formatCurrencyK(45000)).toBe('£45k');
+
+        // M6: applyPreset preserves taxYear
+        app.i.settings.taxYear = '2027/28';
+        app.applyPreset('landlord');
+        expect(app.i.settings.taxYear).toBe('2027/28');
+
+        // M1: Ltd Co cashflow-negative repayment BTL triggers company deficit warning and inspector field
+        app.i.home.active = false;
+        app.i.personal.liquidAssets = 120000;
+        app.i.personal.monthlySavings = 0;
+        app.i.personal.rent.current = 0;
+        app.i.personal.budgetGrowth = 0;
+        app.i.btl.active = true;
+        app.i.btl.price = 250000;
+        app.i.btl.depositPct = 25;
+        app.i.btl.mortgageType = 'repayment';
+        app.i.btl.rateCompany = 7.0;
+        app.i.btl.rentYield = 4.0;
+        app.i.btl.wrappers = { company: true, personal: false };
+        app.simYears = 10;
+        app.inspectorYear = 10;
+        app.calculate();
+
+        expect(app.cashflowWarnings.some(w => w.includes('BTL (Ltd Co) company cashflow turns negative'))).toBe(true);
+        const coCard = app.inspectorData.find(c => c.code === 'D');
+        expect(coCard).toBeDefined();
+        expect(coCard.coShortfall).toBeGreaterThan(0);
+
+        // H1: recovered personal shortfall warns cleanly with peaked/repaid copy & Buy Home identity holds
+        app.i.btl.active = false;
+        app.i.home.active = true;
+        app.i.home.price = 300000;
+        app.i.home.depositPct = 10;
+        app.i.home.term = 25;
+        app.i.home.rate = 5.0;
+        app.i.home.repairRate = 1.0;
+        app.i.home.serviceCharge = 0;
+        app.i.home.buyingCost = 2000;
+        app.i.home.renoCost = 0;
+        app.i.home.lodger.active = false;
+        app.i.personal.liquidAssets = 35000;
+        app.i.personal.isaBalance = 0;
+        app.i.personal.monthlySavings = 0;
+        app.i.personal.rent.current = 1400;
+        app.i.personal.rent.inflation = 3;
+        app.i.personal.budgetGrowth = 3;
+        app.simYears = 40;
+        app.inspectorYear = 10;
+        app.calculate();
+
+        expect(app.cashflowWarnings.some(w => w.includes('later repaid by Year 40'))).toBe(true);
+        const buyCard = app.inspectorData.find(c => c.code === 'B');
+        expect(buyCard.liq + buyCard.equityVal - buyCard.shortfall).toBeCloseTo(buyCard.nw, 2);
+    });
+
+    test('audit.js reflects exact APY, 2027/28 Section 24 cap note, 0.0% Corp Tax on loss, cleared budgetGrowth, and BTL SDLT basis', () => {
         const invItem = app.auditData.find(x => x.id === 'investment');
         expect(invItem.formula).toContain('(1 + Annual_Rate)^(1/12)');
         expect(app.getProof(invItem)).toContain('APY');
 
+        // Cleared budgetGrowth input must not render null%
+        app.i.personal.budgetGrowth = null;
+        const rentProof = app.getProof(app.auditData.find(x => x.id === 'strat_rent'));
+        expect(rentProof).not.toContain('null%');
+        expect(rentProof).toContain(`${app.i.personal.rent.inflation}%`);
+
+        // Personal BTL under 2027/28 with interest > taxableProfit shows s.274AA cap note
         app.i.settings.taxYear = '2027/28';
         app.i.personal.taxBand = 'higher';
         app.i.btl.active = true;
+        app.i.btl.price = 200000;
+        app.i.btl.depositPct = 25;
+        app.i.btl.ratePersonal = 6.0;
+        app.i.btl.rentYield = 5.0;
+        app.i.btl.repairRate = 0.5;
+        app.i.btl.serviceCharge = 1500;
         app.i.btl.wrappers.company = false;
         app.i.btl.wrappers.personal = true;
         const btlItem = app.auditData.find(x => x.id === 'strat_btl');
@@ -351,6 +484,13 @@ describe('Phase 2 UI & Audit Tests', () => {
         expect(btlProof).toContain('2027/28');
         expect(btlProof).toContain('44%');
         expect(btlProof).toContain('24%');
+        expect(btlProof).toContain('capped at property profit');
+
+        // Company BTL making <= 0 profit shows effective 0.0%, not 19.0%
+        app.i.btl.wrappers.company = true;
+        app.i.btl.rateCompany = 8.0;
+        const coLossProof = app.getProof(btlItem);
+        expect(coLossProof).toContain('effective 0.0%');
 
         const cgtItem = app.auditData.find(x => x.id === 'cgt');
         expect(app.getProof(cgtItem)).toContain('BTL acquisition cost basis includes purchase price, buying fees, and SDLT');

@@ -7,12 +7,19 @@ const getEngine = () => {
     throw new Error('Engine is not loaded');
 };
 
+const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const fmt = {
-    money: (v) => `£${Number(v).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits:0})}`,
-    moneyPrecise: (v) => `£${Number(v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits:2})}`,
-    pct: (v) => `${Number(v).toFixed(2)}%`,
-    bold: (t) => `<span class="font-bold text-slate-900">${t}</span>`,
-    code: (t) => `<code class="bg-gray-100 px-1 py-0.5 rounded text-indigo-700 text-xs font-mono border border-gray-200">${t}</code>`
+    money: (v) => `£${(Number(v) || 0).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits:0})}`,
+    moneyPrecise: (v) => `£${(Number(v) || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits:2})}`,
+    pct: (v) => `${(Number(v) || 0).toFixed(2)}%`,
+    bold: (t) => `<span class="font-bold text-slate-900">${escapeHtml(t)}</span>`,
+    code: (t) => `<code class="bg-gray-100 px-1 py-0.5 rounded text-indigo-700 text-xs font-mono border border-gray-200">${escapeHtml(t)}</code>`
 };
 
 AuditLogic.dictionary = [
@@ -22,12 +29,17 @@ AuditLogic.dictionary = [
         category: 'Strategies',
         title: 'Strategy A: Rent & Invest Logic',
         formula: 'Investable Surplus = Total Budget - Rent',
-        description: 'How we calculate wealth for a Renter. We assume you have a fixed monthly budget (based on what buying would cost, or set manually) and invest 100% of the difference.',
+        description: 'How we calculate wealth for a Renter. We assume you start with a shared monthly budget (growing annually by Budget Growth %) and invest 100% of the difference.',
         explain: (state) => {
             const P = state.personal;
-            const rent = P.rent.current;
-            const savings = P.monthlySavings;
+            const rent = Number(P.rent.current) || 0;
+            const savings = Number(P.monthlySavings) || 0;
             const totalBudget = rent + savings;
+            const eng = getEngine();
+            const taxYear = (state.settings && state.settings.taxYear) || '2026/27';
+            const cfg = eng.getTaxConfig(taxYear);
+            const rentInf = Number(P.rent.inflation) || 0;
+            const budgetGrowth = eng.getBudgetGrowthPct(P);
             
             // Simulation Logic
             const surplus = totalBudget - rent;
@@ -46,16 +58,16 @@ AuditLogic.dictionary = [
                     </div>
                     
                     <div class="p-3 bg-blue-50 rounded border border-blue-100 text-sm">
-                        <div class="font-bold text-blue-800 mb-1">Where does this £${Number(surplus).toLocaleString()} go?</div>
+                        <div class="font-bold text-blue-800 mb-1">Where does this ${fmt.money(surplus)} go?</div>
                         <p>It is added to your <strong>Stock Portfolio</strong>.</p>
                         <p class="mt-1 text-xs">
-                            Rules: First £${Math.round(getEngine().TAX_CONFIG.isaAnnualLimit / 12).toLocaleString()}/mo (£${getEngine().TAX_CONFIG.isaAnnualLimit.toLocaleString()}/yr) fills your <strong>ISA</strong> (Tax Free). 
+                            Rules: First £${Math.round(cfg.isaAnnualLimit / 12).toLocaleString()}/mo (£${cfg.isaAnnualLimit.toLocaleString()}/yr) fills your <strong>ISA</strong> (Tax Free). 
                             Any excess goes to a <strong>GIA</strong> (General Investment Account), subject to Tax.
                         </p>
                     </div>
 
                     <div class="text-xs text-gray-500">
-                        *Rent increases annually by ${fmt.bold(P.rent.inflation + '%')} and your monthly budget grows by ${fmt.bold((P.budgetGrowth !== undefined ? P.budgetGrowth : P.rent.inflation) + '%')} per year.
+                        *Rent increases annually by ${fmt.bold(rentInf + '%')} and your monthly budget grows by ${fmt.bold(budgetGrowth + '%')} per year.
                     </div>
                 </div>
             `
@@ -161,28 +173,32 @@ AuditLogic.dictionary = [
                 // Corp Tax (HMRC marginal relief bands: 19% <= £50k, 26.5% marginal £50k-£250k, 25% >= £250k)
                 const profit = rentIncome - interest - maint;
                 tax = profit > 0 ? eng.calculateCorpTax(profit * 12, taxYear) / 12 : 0;
-                const effPct = profit > 0 ? ((tax / profit) * 100).toFixed(1) : '19.0';
+                const effPct = profit > 0 ? ((tax / profit) * 100).toFixed(1) : '0.0';
                 taxExplainer = `
                     <div class="text-xs bg-slate-50 p-2 rounded border border-slate-200 mt-1">
-                        <strong>Corporation Tax (effective ${effPct}%, 19% up to £50k, 26.5% marginal £50k–£250k, 25% above £250k):</strong><br>
+                        <strong>Corporation Tax (effective ${escapeHtml(effPct)}%, 19% up to £50k, 26.5% marginal £50k–£250k, 25% above £250k):</strong><br>
                         Rent (${fmt.money(rentIncome)}) - Interest (${fmt.money(interest)}) - Maint (${fmt.money(maint)}) = Profit (${fmt.money(profit)})<br>
                         Tax = ${fmt.money(tax)}
                     </div>`;
             } else {
-                // Section 24 (Personal)
-                const taxableProfit = rentIncome - maint;
+                // Section 24 (Personal) — ITTOIA 2005 s.274AA caps relief at positive property profit
+                const taxableProfit = Math.max(0, rentIncome - maint);
                 const propRatePct = Math.round(rates.propertyIncome * 100);
                 const reliefRatePct = Math.round(rates.section24Relief * 100);
                 const taxLiability = taxableProfit * rates.propertyIncome;
-                const relief = interest * rates.section24Relief;
+                const relievableInterest = Math.min(interest, taxableProfit);
+                const relief = relievableInterest * rates.section24Relief;
                 tax = Math.max(0, taxLiability - relief);
+                const capNote = interest > taxableProfit
+                    ? `<div class="text-[11px] text-amber-700 mt-1">*Finance cost credit capped at property profit (${fmt.money(taxableProfit)}) per HMRC s.274AA.</div>`
+                    : '';
                 
                 taxExplainer = `
                     <div class="text-xs bg-slate-50 p-2 rounded border border-slate-200 mt-1">
-                        <strong>Section 24 Calculation (${cfg.taxYear}):</strong><br>
-                        1. Tax on Revenue: (${fmt.money(rentIncome)} - ${fmt.money(maint)}) × ${propRatePct}% = ${fmt.money(taxLiability)}<br>
-                        2. Finance Credit: Interest (${fmt.money(interest)}) × ${reliefRatePct}% = ${fmt.money(relief)}<br>
-                        3. Net Tax = ${fmt.money(tax)}
+                        <strong>Section 24 Calculation (${escapeHtml(cfg.taxYear)}):</strong><br>
+                        1. Tax on Revenue: max(0, ${fmt.money(rentIncome)} - ${fmt.money(maint)}) × ${propRatePct}% = ${fmt.money(taxLiability)}<br>
+                        2. Finance Credit: ${fmt.money(relievableInterest)} × ${reliefRatePct}% = ${fmt.money(relief)}<br>
+                        3. Net Tax = ${fmt.money(tax)}${capNote}
                     </div>`;
             }
             
@@ -222,7 +238,7 @@ AuditLogic.dictionary = [
         formula: 'Balance_Next = (Balance_Current + Contribution) × (1 + Annual_Rate)^(1/12)',
         description: 'How your Stocks & Shares portfolio grows every month using exact effective annual compounding.',
         explain: (state) => {
-            const growth = state.personal.stockGrowth;
+            const growth = Number(state.personal.stockGrowth) || 0;
             const multiplier = Math.pow(Math.max(0, 1 + growth / 100), 1 / 12);
             const exampleStart = 10000;
             const exampleEnd = exampleStart * multiplier;
@@ -261,7 +277,7 @@ AuditLogic.dictionary = [
         description: 'If "Real Terms" is enabled, we discount future money to show what it is worth in today\'s purchasing power.',
         explain: (state) => {
             const enabled = state.settings.inflationAdjusted;
-            const rate = state.personal.rent.inflation; // We use rent inflation as proxy for CPI usually, or is it distinct? engine uses rent inflation currently.
+            const rate = Number(state.personal.rent.inflation) || 0;
             
             if (!enabled) {
                 return `<div class="text-gray-500 italic">Inflation adjustment is currently <strong>DISABLED</strong>. All charts show "Nominal" (Future) money.</div>`;
@@ -297,14 +313,15 @@ AuditLogic.dictionary = [
         description: 'Upfront tax paid when buying a property in England & Northern Ireland. Rates depend on purchase price and buyer status.',
         explain: (state) => {
             const P = state.home;
-            const price = P.price;
+            const price = Number(P.price) || 0;
             if (price <= 0) return 'Price is zero.';
             
             const eng = getEngine();
-            const sdlt = eng.TAX_CONFIG.sdlt;
-            const isFTB = state.personal.isFTB;
+            const taxYear = (state.settings && state.settings.taxYear) || '2026/27';
+            const sdlt = eng.getTaxConfig(taxYear).sdlt;
+            const isFTB = Boolean(state.personal.isFTB);
             // Re-calculate to prove it
-            let tax = eng.calculateStampDuty(price, 'personal', isFTB);
+            let tax = eng.calculateStampDuty(price, 'personal', isFTB, taxYear);
             const stdZeroLimit = fmt.money(sdlt.bands[0].limit);
             const ftbZeroLimit = fmt.money(sdlt.ftbZeroLimit);
             const ftbMaxPrice = fmt.money(sdlt.ftbMaxPrice);
@@ -342,10 +359,12 @@ AuditLogic.dictionary = [
         description: 'Standard repayment mortgage. Payment covers interest + principal.',
         explain: (state) => {
             const H = state.home;
-            const deposit = H.price * (H.depositPct / 100);
-            const principal = H.price - deposit;
-            const rate = H.rate;
-            const term = H.term;
+            const price = Number(H.price) || 0;
+            const depositPct = Number(H.depositPct) || 0;
+            const deposit = price * (depositPct / 100);
+            const principal = price - deposit;
+            const rate = Number(H.rate) || 0;
+            const term = Number(H.term) || 1;
             
             const monthly = getEngine().calculateMortgage(principal, rate, term);
             
@@ -374,7 +393,8 @@ AuditLogic.dictionary = [
             const eng = getEngine();
             const taxYear = (state.settings && state.settings.taxYear) || '2026/27';
             const cfg = eng.getTaxConfig(taxYear);
-            const band = state.personal.taxBand;
+            const rawBand = String((state.personal && state.personal.taxBand) || 'higher');
+            const band = ['basic', 'higher', 'additional'].includes(rawBand) ? rawBand : 'additional';
             const rates = eng.getTaxRates(band, taxYear);
             const ratePct = Math.round(rates.cgt * 100) + '%';
             const basicCgtPct = Math.round(cfg.bands.basic.cgt * 100) + '%';
@@ -382,7 +402,7 @@ AuditLogic.dictionary = [
             
             return (
                 `<div class="mb-2 text-sm">
-                    Your Tax Band: ${fmt.bold(band.charAt(0).toUpperCase() + band.slice(1))} (Tax Year ${cfg.taxYear})
+                    Your Tax Band: ${fmt.bold(band.charAt(0).toUpperCase() + band.slice(1))} (Tax Year ${escapeHtml(cfg.taxYear)})
                 </div>
                 <ul class="list-disc list-inside text-sm space-y-1 text-slate-600">
                     <li>Annual Allowance: ${fmt.bold(fmt.money(cfg.cgtAllowance))} (Tax Free)</li>

@@ -196,7 +196,7 @@ describe('BTLStrategy', () => {
             settings: { taxYear: '2026/27' }
         };
 
-        const stamp = Engine.calculateStampDuty(200000, 'company', false);
+        const stamp = Engine.calculateStampDuty(200000, 'additional', false, '2026/27');
         const strategy = new Engine.BTLStrategy('BTL Basis', input, 'personal');
         expect(strategy.propBasis).toBe(200000 + 1500 + stamp);
 
@@ -204,7 +204,59 @@ describe('BTLStrategy', () => {
         strategy.houseValue = 260000;
         strategy.calculateExit(1, input, rates);
         const gainWithSdlt = 260000 - strategy.propBasis;
-        const expectedCgt = Math.max(0, gainWithSdlt - Engine.TAX_CONFIG.cgtAllowance) * rates.cgt;
+        const expectedCgt = Math.max(0, gainWithSdlt - Engine.getTaxConfig('2026/27').cgtAllowance) * rates.cgt;
         expect(strategy.netWorth[0] - strategy.netWorthLiquid[0]).toBeCloseTo(expectedCgt, 2);
+    });
+
+    test('Ltd Co BTL includes SDLT in propBasis and applies marginal Corp Tax bands on monthly profit and exit', () => {
+        const input = {
+            personal: {
+                taxBand: 'higher',
+                liquidAssets: 500000,
+                isaBalance: 0,
+                monthlySavings: 0,
+                rent: { current: 0, inflation: 0 },
+                stockGrowth: 0,
+                propertyGrowth: 0,
+                isFTB: false
+            },
+            home: { active: false },
+            btl: {
+                active: true,
+                price: 1200000,
+                depositPct: 25,
+                rentYield: 10.0, // £120k/yr gross -> £10k/mo
+                repairRate: 0,
+                serviceCharge: 0,
+                buyingCost: 5000,
+                sellingCostPct: 0,
+                term: 25,
+                rateCompany: 0, // £120k/yr profit (inside marginal band £50k–£250k)
+                ratePersonal: 0,
+                wrappers: { company: true, personal: false },
+                mortgageType: 'interestOnly'
+            },
+            settings: { taxYear: '2026/27' }
+        };
+
+        const stamp = Engine.calculateStampDuty(1200000, 'company', false, '2026/27');
+        const strategy = new Engine.BTLStrategy('BTL Co Marginal', input, 'company');
+        expect(strategy.propBasis).toBe(1200000 + 5000 + stamp);
+
+        const rates = Engine.getTaxRates('higher', '2026/27');
+        for (let m = 0; m < 12; m++) {
+            strategy.simulateMonth(m, input, rates);
+        }
+        // £120k annual profit -> Corp Tax = £28,050 (23.375%, strictly > 19% flat £22,800)
+        expect(strategy.cumulativeTax).toBeCloseTo(Engine.calculateCorpTax(120000, '2026/27'), 2);
+        expect(strategy.cumulativeTax).toBeGreaterThan(120000 * 0.19);
+
+        // Exit gain £100k stacked on top of £120k annual profit -> £220k total inside marginal band
+        strategy.houseValue = strategy.propBasis + 100000;
+        strategy.calculateExit(1, input, rates);
+        const expectedExitCorpTax = Engine.calculateCorpTax(220000, '2026/27') - Engine.calculateCorpTax(120000, '2026/27');
+        const btlGross = (strategy.houseValue - strategy.debt) + strategy.coCash;
+        const btlLiquid = ((strategy.houseValue - strategy.debt) - expectedExitCorpTax + strategy.coCash) * (1 - rates.div);
+        expect(strategy.netWorth[0] - strategy.netWorthLiquid[0]).toBeCloseTo(btlGross - btlLiquid, 2);
     });
 });

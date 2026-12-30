@@ -674,4 +674,111 @@ describe('Phase 2 Regression Tests (2027/28 Regime, Marginal Corp Tax, Budget Gr
         expect(real.stratA.shortfallHistory[9]).toBeLessThan(res.stratA.shortfallHistory[9]);
         expect(real.stratA.netWorth[9] + real.stratA.shortfallHistory[9]).toBeCloseTo(0, 2);
     });
+
+    test('H1: unfundedShortfall is repaid from positive surpluses before investing while peakShortfall persists', () => {
+        const strat = new Engine.RentStrategy('Repay', {
+            taxBand: 'higher',
+            liquidAssets: 0,
+            isaBalance: 0,
+            monthlySavings: 0,
+            stockGrowth: 0,
+            propertyGrowth: 0,
+            rent: { current: 0, inflation: 0 }
+        });
+        strat.invest(-1000, 1.01, '2026/27');
+        expect(strat.unfundedShortfall).toBeCloseTo(1000, 2);
+        expect(strat.peakShortfall).toBeCloseTo(1000, 2);
+
+        // Partial repayment leaves £400 shortfall and £0 invested
+        strat.invest(600, 1.01, '2026/27');
+        expect(strat.unfundedShortfall).toBeCloseTo(400, 2);
+        expect(strat.isa).toBe(0);
+        expect(strat.gia).toBe(0);
+
+        // Remaining £400 repaid, only £200 excess invested
+        strat.invest(600, 1.0, '2026/27');
+        expect(strat.unfundedShortfall).toBe(0);
+        expect(strat.isa).toBeCloseTo(200, 2);
+        expect(strat.peakShortfall).toBeCloseTo(1000, 2);
+
+        // Realistic BuyStrategy early-deficit scenario repays shortfall before accumulating stocks
+        const input = buildState({
+            personal: { liquidAssets: 35000, isaBalance: 0, monthlySavings: 0, rent: { current: 1400, inflation: 3 }, budgetGrowth: 3, stockGrowth: 8 },
+            home: { active: true, price: 300000, depositPct: 10, term: 25, rate: 5.0, repairRate: 1.0, serviceCharge: 0, buyingCost: 2000, renoCost: 0, lodger: { active: false } }
+        });
+        const buy = Engine.simulateStrategies(input).stratB;
+        expect(buy.firstShortfallYear).not.toBeNull();
+        expect(buy.peakShortfallHistory[39]).toBeGreaterThan(0);
+        expect(buy.shortfallHistory[39]).toBe(0);
+        expect(buy.liquidHistory[39]).toBeGreaterThan(0);
+    });
+
+    test('H2: Section 24 relief is capped at positive property profit so 2027/28 never lowers tax', () => {
+        // Higher-rate 75% LTV £200k IO BTL at 6% rate, 5% yield, 0.5% repair + £1,500 SC:
+        // taxableProfit = £625/mo, interest = £750/mo -> relief capped at £625/mo (£1,500/yr in both regimes)
+        const base26 = buildState({
+            personal: { liquidAssets: 150000, taxBand: 'higher', rent: { current: 0, inflation: 0 }, budgetGrowth: 0, stockGrowth: 0, propertyGrowth: 0 },
+            home: { active: false },
+            btl: { active: true, price: 200000, depositPct: 25, term: 25, ratePersonal: 6.0, rateCompany: 6.0, repairRate: 0.5, serviceCharge: 1500, rentYield: 5.0, mortgageType: 'interestOnly', wrappers: { personal: true, company: false } },
+            settings: { taxYear: '2026/27' }
+        });
+        const base27 = JSON.parse(JSON.stringify(base26));
+        base27.settings.taxYear = '2027/28';
+
+        const r26 = Engine.simulateStrategies(base26);
+        const r27 = Engine.simulateStrategies(base27);
+        expect(r26.stratE.breakdown.tax[0]).toBeCloseTo(1500, 2);
+        expect(r27.stratE.breakdown.tax[0]).toBeCloseTo(1500, 2);
+        expect(r27.stratE.netWorth[9]).toBeLessThanOrEqual(r26.stratE.netWorth[9] + 1e-6);
+
+        // Uncapped case (taxableProfit £1,000/mo > interest £500/mo) across all bands under 2027/28:
+        const expected27Tax = {
+            basic: ((1000 * 0.24) - (500 * 0.24)) * 12,      // £1,440
+            higher: ((1000 * 0.44) - (500 * 0.24)) * 12,     // £3,840
+            additional: ((1000 * 0.49) - (500 * 0.24)) * 12  // £4,440
+        };
+        ['basic', 'higher', 'additional'].forEach(band => {
+            const input = buildState({
+                personal: { liquidAssets: 200000, taxBand: band, rent: { current: 0, inflation: 0 }, budgetGrowth: 0, stockGrowth: 0, propertyGrowth: 0 },
+                home: { active: false },
+                btl: { active: true, price: 200000, depositPct: 25, term: 25, ratePersonal: 4.0, rateCompany: 4.0, repairRate: 0, serviceCharge: 0, rentYield: 6.0, mortgageType: 'interestOnly', wrappers: { personal: true, company: false } },
+                settings: { taxYear: '2027/28' }
+            });
+            const res = Engine.simulateStrategies(input);
+            expect(res.stratE.breakdown.tax[0]).toBeCloseTo(expected27Tax[band], 2);
+        });
+    });
+
+    test('M1: cashflow-negative Ltd Co BTL tracks coShortfallHistory and firstCoShortfallYear', () => {
+        const input = buildState({
+            personal: { liquidAssets: 120000, taxBand: 'higher', monthlySavings: 0, rent: { current: 0, inflation: 0 }, budgetGrowth: 0, stockGrowth: 0, propertyGrowth: 0 },
+            home: { active: false },
+            btl: { active: true, price: 250000, depositPct: 25, term: 25, rateCompany: 7.0, ratePersonal: 7.0, repairRate: 0.5, serviceCharge: 1500, rentYield: 4.0, mortgageType: 'repayment', wrappers: { company: true, personal: false } }
+        });
+        const res = Engine.simulateStrategies(input);
+        expect(res.stratD.firstCoShortfallYear).toBe(1);
+        expect(res.stratD.coShortfallHistory[9]).toBeGreaterThan(0);
+        expect(res.stratD.peakCoShortfallHistory[9]).toBeGreaterThanOrEqual(res.stratD.coShortfallHistory[9]);
+
+        const real = Engine.adjustForInflation(res, 3.0);
+        expect(real.stratD.coShortfallHistory[9]).toBeLessThan(res.stratD.coShortfallHistory[9]);
+    });
+
+    test('M2: exit-year Corp Tax stacks gain on top of annualCoProfit (no double £50k band)', () => {
+        const ratesNoDiv = { ...Engine.getTaxRates('higher'), div: 0 };
+        const exitSeparate = Engine.getExitVal(0, 0, 0, 300000, 0, 'company', ratesNoDiv, 0, 0, 250000, '2026/27', 0);
+        const exitStacked = Engine.getExitVal(0, 0, 0, 300000, 0, 'company', ratesNoDiv, 0, 0, 250000, '2026/27', 50000);
+        // £50k gain alone pays 19% (£9,500); stacked on £50k annual profit it pays 26.5% (£13,250)
+        expect(300000 - exitSeparate.liquid).toBeCloseTo(9500, 2);
+        expect(300000 - exitStacked.liquid).toBeCloseTo(13250, 2);
+    });
+
+    test('M4: getBudgetGrowthPct handles undefined, null, empty, NaN, and clamps below -99%', () => {
+        expect(Engine.getBudgetGrowthPct({ rent: { inflation: 3 } })).toBe(3);
+        expect(Engine.getBudgetGrowthPct({ budgetGrowth: null, rent: { inflation: 3 } })).toBe(3);
+        expect(Engine.getBudgetGrowthPct({ budgetGrowth: '', rent: { inflation: 3 } })).toBe(3);
+        expect(Engine.getBudgetGrowthPct({ budgetGrowth: NaN, rent: { inflation: 2.5 } })).toBe(2.5);
+        expect(Engine.getBudgetGrowthPct({ budgetGrowth: 0, rent: { inflation: 3 } })).toBe(0);
+        expect(Engine.getBudgetGrowthPct({ budgetGrowth: -150, rent: { inflation: 3 } })).toBe(-99);
+    });
 });

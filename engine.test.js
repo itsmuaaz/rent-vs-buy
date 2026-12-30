@@ -456,3 +456,129 @@ describe('BTL Mortgage Types', () => {
         expect(nwA).toBeGreaterThan(nwB);
     });
 });
+
+describe('P0 Regression Tests (2026/27 Tax, Basis, Real Terms, Matrix)', () => {
+    test('TAX_CONFIG exposes UK 2026/27 dividend rates and getTaxRates matches', () => {
+        expect(Engine.TAX_CONFIG.taxYear).toBe('2026/27');
+        expect(Engine.TAX_CONFIG.sdlt.additionalSurcharge).toBe(0.05);
+        expect(Engine.getTaxRates('basic').div).toBe(0.1075);
+        expect(Engine.getTaxRates('higher').div).toBe(0.3575);
+        expect(Engine.getTaxRates('additional').div).toBe(0.3935);
+    });
+
+    test('Strategy.invest uses pro-rata GIA cost basis on withdrawal (never negative)', () => {
+        const strat = new Engine.RentStrategy('Test', {
+            taxBand: 'higher',
+            liquidAssets: 10000,
+            isaBalance: 0,
+            monthlySavings: 0,
+            stockGrowth: 0,
+            propertyGrowth: 0,
+            rent: { current: 0, inflation: 0 }
+        });
+        // Simulate 100% gain: £10k basis, £20k market value
+        strat.gia = 20000;
+        strat.giaBasis = 10000;
+
+        // Withdraw £15k (75% of GIA) — previously drove giaBasis to -£5k!
+        strat.invest(-15000, 1);
+
+        expect(strat.gia).toBeCloseTo(5000, 2);
+        expect(strat.giaBasis).toBeCloseTo(2500, 2);
+        expect(strat.giaBasis).toBeGreaterThanOrEqual(0);
+    });
+
+    test('Initial ISA > liquidAssets clamps cleanly across all strategy constructors', () => {
+        const input = buildState({
+            personal: { liquidAssets: 50000, isaBalance: 80000 },
+            home: { active: true, price: 200000, depositPct: 10, buyingCost: 0, renoCost: 0, lodger: { active: false } },
+            btl: { active: true, price: 100000, depositPct: 25, buyingCost: 0, wrappers: { company: true, personal: true } }
+        });
+
+        const rent = new Engine.RentStrategy('R', input.personal);
+        expect(rent.isa).toBe(50000);
+        expect(rent.gia).toBe(0);
+        expect(rent.giaBasis).toBe(0);
+
+        const buy = new Engine.BuyStrategy('B', input);
+        expect(buy.gia).toBe(0);
+        expect(buy.isa).toBe(30000);
+
+        const btl = new Engine.BTLStrategy('D', input, 'company');
+        expect(btl.gia).toBe(0);
+        expect(btl.isa).toBeGreaterThanOrEqual(0);
+
+        const hybrid = new Engine.HybridStrategy('F', input);
+        expect(hybrid.gia).toBe(0);
+        expect(hybrid.isa).toBeGreaterThanOrEqual(0);
+    });
+
+    test('adjustForInflation discounts liquidHistory, deadMoney, breakdown, and totalInterest while keeping Day-0 fees un-discounted', () => {
+        const nominal = {
+            stratA: {
+                netWorth: [10300, 10609],
+                netWorthLiquid: [10300, 10609],
+                liquidHistory: [10300, 10609],
+                deadMoney: [5000 + 1030, 5000 + 1030 + 1060.9], // Day-0 £5k + Y1 £1030 + Y2 £1060.9
+                breakdown: {
+                    fees: [5000, 5000],
+                    interest: [1030, 1030 + 1060.9],
+                    maintenance: [0, 0],
+                    tax: [0, 0],
+                    rent: [0, 0]
+                },
+                totalInterest: [1030, 1030 + 1060.9]
+            }
+        };
+
+        const real = Engine.adjustForInflation(nominal, 3.0);
+
+        expect(real.stratA.liquidHistory[0]).toBeCloseTo(10000, 2);
+        expect(real.stratA.liquidHistory[1]).toBeCloseTo(10000, 2);
+        expect(real.stratA.breakdown.fees[0]).toBeCloseTo(5000, 2);
+        expect(real.stratA.breakdown.fees[1]).toBeCloseTo(5000, 2);
+        expect(real.stratA.breakdown.interest[0]).toBeCloseTo(1000, 2);
+        expect(real.stratA.breakdown.interest[1]).toBeCloseTo(2000, 2);
+        expect(real.stratA.totalInterest[1]).toBeCloseTo(2000, 2);
+        expect(real.stratA.deadMoney[0]).toBeCloseTo(6000, 2);
+        expect(real.stratA.deadMoney[1]).toBeCloseTo(7000, 2);
+
+        // Consistency check on full simulation: Rent Exit Tax (liquidHistory - netWorthLiquid) stays positive
+        const V = buildState({ personal: { liquidAssets: 100000, stockGrowth: 8, rent: { current: 1500, inflation: 3 } } });
+        const simReal = Engine.adjustForInflation(Engine.simulateStrategies(V), 3.0);
+        const exitTaxReal = simReal.stratA.liquidHistory[9] - simReal.stratA.netWorthLiquid[9];
+        expect(exitTaxReal).toBeGreaterThanOrEqual(0);
+    });
+
+    test('calculateSensitivityMatrix returns null when home inactive, clamps negative rates, and respects valuationMode/inflationAdjusted', () => {
+        const disabled = buildState({ home: { active: false } });
+        expect(Engine.calculateSensitivityMatrix(disabled)).toBeNull();
+
+        const lowRate = buildState({
+            personal: { liquidAssets: 100000, propertyGrowth: 3.0 },
+            home: { active: true, price: 300000, rate: 0.5, renoCost: 0 }
+        });
+        const mLow = Engine.calculateSensitivityMatrix(lowRate);
+        expect(mLow).not.toBeNull();
+        mLow.yLabels.forEach(lbl => {
+            expect(parseFloat(lbl)).toBeGreaterThanOrEqual(0);
+        });
+
+        const liquidState = buildState({
+            personal: { liquidAssets: 100000, propertyGrowth: 3.0, rent: { current: 1500, inflation: 3 } },
+            home: { active: true, price: 300000, rate: 4.5, renoCost: 0 },
+            settings: { valuationMode: 'liquid', inflationAdjusted: false }
+        });
+        const grossState = JSON.parse(JSON.stringify(liquidState));
+        grossState.settings.valuationMode = 'gross';
+        const realState = JSON.parse(JSON.stringify(liquidState));
+        realState.settings.inflationAdjusted = true;
+
+        const mLiquid = Engine.calculateSensitivityMatrix(liquidState);
+        const mGross = Engine.calculateSensitivityMatrix(grossState);
+        const mReal = Engine.calculateSensitivityMatrix(realState);
+
+        expect(mGross.rows[2][2].val).not.toBeCloseTo(mLiquid.rows[2][2].val, 0);
+        expect(Math.abs(mReal.rows[2][2].val)).toBeLessThan(Math.abs(mLiquid.rows[2][2].val));
+    });
+});

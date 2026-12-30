@@ -14,7 +14,7 @@ function calculatorLogic() {
             isFTB: true
         },
         home: {
-            active: true, price: 300000, depositPct: 15, term: 30, rate: 4.5,
+            active: true, price: 300000, depositPct: 10, term: 30, rate: 4.5,
             repairRate: 1.0, serviceCharge: 0, buyingCost: 3000, sellingCostPct: 1.5,
             renoCost: 0, postWorkValue: 300000, overpayment: 0,
             lodger: { active: false, income: 625, years: 2 },
@@ -32,6 +32,33 @@ function calculatorLogic() {
         settings: { valuationMode: 'liquid', stockCrash: false, propCrash: false, inflationAdjusted: false }
     });
 
+    const mergeWithDefaults = (raw) => {
+        const base = getDefaults();
+        if (!raw || typeof raw !== 'object') return base;
+        const p = raw.personal || {};
+        const h = raw.home || {};
+        const b = raw.btl || {};
+        const s = raw.settings || {};
+        return {
+            personal: {
+                ...base.personal,
+                ...p,
+                rent: { ...base.personal.rent, ...(p.rent || {}) }
+            },
+            home: {
+                ...base.home,
+                ...h,
+                lodger: { ...base.home.lodger, ...(h.lodger || {}) }
+            },
+            btl: {
+                ...base.btl,
+                ...b,
+                wrappers: { ...base.btl.wrappers, ...(b.wrappers || {}) }
+            },
+            settings: { ...base.settings, ...s }
+        };
+    };
+
     return {
         // View State
         activeTab: 'personal', // 'personal', 'home', 'btl'
@@ -41,6 +68,8 @@ function calculatorLogic() {
         copied: false,
         lockedBudget: true,
         isSyncing: false,
+        ignoreWatch: false,
+        taxConfig: (typeof Engine !== 'undefined' && Engine.TAX_CONFIG) ? Engine.TAX_CONFIG : null,
         
         get totalBudget() {
             return (this.i.personal.rent.current || 0) + (this.i.personal.monthlySavings || 0);
@@ -101,6 +130,18 @@ function calculatorLogic() {
         matrixTimer: null,
         inputFocused: false, // For mobile sticky bar hiding
         
+        applyState(nextState) {
+            const merged = mergeWithDefaults(nextState);
+            this.ignoreWatch = true;
+            this.lockedTotal = (merged.personal.rent.current || 0) + (merged.personal.monthlySavings || 0);
+            this.i = merged;
+            if (this.$nextTick) {
+                this.$nextTick(() => { this.ignoreWatch = false; });
+            } else {
+                this.ignoreWatch = false;
+            }
+        },
+
         applyPreset(type) {
             const defaults = getDefaults(); 
             // Reset common fields
@@ -114,12 +155,13 @@ function calculatorLogic() {
                 defaults.personal.stockGrowth = 8.0;
                 defaults.home.active = false; // Pure renter
             } else if (type === 'london') {
-                defaults.personal.liquidAssets = 100000;
+                defaults.personal.liquidAssets = 150000;
                 defaults.personal.rent.current = 2200;
                 defaults.personal.monthlySavings = 1500;
                 defaults.home.price = 550000;
                 defaults.home.depositPct = 20;
                 defaults.home.buyingCost = 5000;
+                defaults.home.buyingCostDirty = true;
             } else if (type === 'starter') {
                 defaults.personal.liquidAssets = 30000;
                 defaults.personal.rent.current = 1000;
@@ -135,8 +177,9 @@ function calculatorLogic() {
                 defaults.btl.price = 250000;
                 defaults.btl.rentYield = 6.0;
             }
+            defaults.home.postWorkValue = defaults.home.price;
             
-            this.i = defaults;
+            this.applyState(defaults);
             // No need to manually call calculate, the watcher will catch it.
         },
 
@@ -166,7 +209,7 @@ function calculatorLogic() {
         },
 
         init() {
-            console.log('App v2026.1.1 Loaded - 24% CGT Active');
+            console.log('App v2026.2.0 Loaded - UK 2026/27 Tax Rules Active');
             // Priority 1: Load from URL (Share Link)
             const params = new URLSearchParams(window.location.search);
             if (params.has('data')) {
@@ -176,11 +219,11 @@ function calculatorLogic() {
                     
                     // Backward Compatibility: Old links just stored 'i' directly
                     if (parsed.personal) {
-                        this.i = parsed;
+                        this.i = mergeWithDefaults(parsed);
                     } 
                     // New Format: Includes view state
                     else if (parsed.i) {
-                        this.i = parsed.i;
+                        this.i = mergeWithDefaults(parsed.i);
                         if (parsed.view) {
                             if (parsed.view.simYears) this.simYears = parsed.view.simYears;
                             if (parsed.view.inspectorYear) this.inspectorYear = parsed.view.inspectorYear;
@@ -192,7 +235,7 @@ function calculatorLogic() {
             // Priority 2: Load from LocalStorage
             else {
                 const saved = localStorage.getItem('rentVsBuyData_v3');
-                if (saved) { try { const parsed = JSON.parse(saved); if(parsed.personal) this.i = parsed; } catch(e){} }
+                if (saved) { try { const parsed = JSON.parse(saved); if(parsed.personal) this.i = mergeWithDefaults(parsed); } catch(e){} }
             }
             
             this.lockedTotal = this.i.personal.rent.current + this.i.personal.monthlySavings;
@@ -209,13 +252,14 @@ function calculatorLogic() {
                     this.calculateMatrixDebounced(); 
                 });
                 
-                // Smart Sync: Update Post-Work Value if it hasn't been customized
-                this.$watch('i.home.price', (val, old) => {
-                    if (this.i.home.postWorkValue === old) {
+                // Smart Sync: Update Post-Work Value & Buying Costs if not manually customized
+                this.$watch('i.home.price', (val) => {
+                    if (this.ignoreWatch) return;
+                    if (!this.i.home.postWorkValueDirty) {
                         this.i.home.postWorkValue = val;
                     }
                     if (!this.i.home.buyingCostDirty) {
-                        this.i.home.buyingCost = val * 0.015;
+                        this.i.home.buyingCost = Math.round(val * 0.015);
                     }
                 });
 
@@ -259,7 +303,7 @@ function calculatorLogic() {
                 });
 
                 this.$watch('inspectorYear', () => this.updateCharts());
-                this.$watch('valuationMode', () => { this.updateCharts(); });
+                this.$watch('valuationMode', () => { this.updateCharts(); this.calculateMatrixDebounced(); });
             }
             
             if (this.$nextTick) {
@@ -288,11 +332,11 @@ function calculatorLogic() {
             // 1. Gather active strategies
             const strats = [
                 {name: 'Rent', val: this.getNW(r.stratA, idx), type: 'Rent', color: 'bg-slate-800', icon: '🏖️'},
-                {name: 'Buy Home', val: r.possibleB ? this.getNW(r.stratB, idx) : -Infinity, type: 'Buy', color: 'bg-blue-600', icon: '🏠'},
-                {name: 'Lodger', val: r.possibleB ? this.getNW(r.stratC, idx) : -Infinity, type: 'Buy', color: 'bg-emerald-600', icon: '🏠'}, // Green for Lodger
-                {name: 'BTL (Co)', val: r.possibleD ? this.getNW(r.stratD, idx) : -Infinity, type: 'Buy', color: 'bg-purple-600', icon: '🏗️'},
-                {name: 'BTL (Pers)', val: r.possibleE ? this.getNW(r.stratE, idx) : -Infinity, type: 'Buy', color: 'bg-orange-600', icon: '🏗️'},
-                {name: 'Home+BTL', val: r.possibleF ? this.getNW(r.stratF, idx) : -Infinity, type: 'Buy', color: 'bg-indigo-600', icon: '🚀'}
+                {name: 'Buy Home', val: (r.possibleB && this.i.home.active) ? this.getNW(r.stratB, idx) : -Infinity, type: 'Buy', color: 'bg-blue-600', icon: '🏠'},
+                {name: 'Lodger', val: (r.possibleB && this.i.home.active && this.i.home.lodger.active) ? this.getNW(r.stratC, idx) : -Infinity, type: 'Buy', color: 'bg-emerald-600', icon: '🏠'}, // Green for Lodger
+                {name: 'BTL (Co)', val: (r.possibleD && this.i.btl.active && this.i.btl.wrappers.company) ? this.getNW(r.stratD, idx) : -Infinity, type: 'Buy', color: 'bg-purple-600', icon: '🏗️'},
+                {name: 'BTL (Pers)', val: (r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal) ? this.getNW(r.stratE, idx) : -Infinity, type: 'Buy', color: 'bg-orange-600', icon: '🏗️'},
+                {name: 'Home+BTL', val: (r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company) ? this.getNW(r.stratF, idx) : -Infinity, type: 'Buy', color: 'bg-indigo-600', icon: '🚀'}
             ].filter(s => s.val > -Infinity);
 
             if (strats.length === 0) return null;
@@ -336,6 +380,10 @@ function calculatorLogic() {
         },
 
         calculateMatrix() {
+            if (!this.i.home.active || !this.results || !this.results.possibleB) {
+                this.matrix = null;
+                return;
+            }
             try {
                 this.matrix = Engine.calculateSensitivityMatrix(this.payload, this.simYears);
             } catch(e) { console.error("Matrix Error", e); }
@@ -350,11 +398,30 @@ function calculatorLogic() {
         get errors() {
             const errs = [];
             const P = this.i.personal;
+            if (P.isaBalance > P.liquidAssets) {
+                errs.push('ISA balance exceeds Total Liquid Assets');
+            }
+
+            let homeUpfront = 0;
             if (this.i.home.active) {
                 const H = this.i.home;
                 const stamp = Engine.calculateStampDuty(H.price, 'personal', P.isFTB);
-                const upfront = (H.price * H.depositPct/100) + stamp + H.buyingCost + H.renoCost;
-                if (upfront > P.liquidAssets) errs.push(`Insufficient funds for Home (Need £${Math.round(upfront/1000)}k)`);
+                homeUpfront = (H.price * H.depositPct / 100) + stamp + H.buyingCost + H.renoCost;
+                if (homeUpfront > P.liquidAssets) {
+                    errs.push(`Insufficient funds for Home (Need £${Math.round(homeUpfront / 1000)}k)`);
+                }
+            }
+
+            if (this.i.btl.active && (this.i.btl.wrappers.company || this.i.btl.wrappers.personal)) {
+                const B = this.i.btl;
+                const stampType = B.wrappers.company ? 'company' : 'additional';
+                const btlStamp = Engine.calculateStampDuty(B.price, stampType, false);
+                const btlUpfront = (B.price * B.depositPct / 100) + btlStamp + (B.buyingCost ?? 2000);
+                if (btlUpfront > P.liquidAssets) {
+                    errs.push(`Insufficient funds for BTL (Need £${Math.round(btlUpfront / 1000)}k)`);
+                } else if (this.i.home.active && B.wrappers.company && (homeUpfront + btlUpfront) > P.liquidAssets) {
+                    errs.push(`Insufficient funds for Home + BTL combo (Need £${Math.round((homeUpfront + btlUpfront) / 1000)}k)`);
+                }
             }
             return errs;
         },
@@ -379,7 +446,7 @@ function calculatorLogic() {
             const B = this.i.btl;
             const stamp = Engine.calculateStampDuty(B.price, 'company', false);
             const deposit = B.price * (B.depositPct / 100);
-            const upfront = deposit + stamp + (B.buyingCost||2000);
+            const upfront = deposit + stamp + (B.buyingCost ?? 2000);
             const debt = B.price - deposit;
             const rate = B.wrappers.company ? B.rateCompany : B.ratePersonal; 
             
@@ -410,64 +477,6 @@ function calculatorLogic() {
                 if (buyNW[i] > rentNW[i]) return i + 1;
             }
             return null;
-        },
-
-        getYear1CashFlows() {
-            if (!this.results) return [];
-            const P = this.i.personal;
-            const H = this.i.home;
-            const totalBudget = P.monthlySavings + P.rent.current;
-            
-            const flows = [];
-
-            // Rent
-            const rentCost = P.rent.current;
-            flows.push({ n: 'Rent', cost: rentCost, save: Math.max(0, totalBudget - rentCost), type: 'Rent' });
-
-            if (this.i.home.active && this.results.possibleB) {
-                // Buy Home
-                const buyMaint = (H.price * H.repairRate / 100 / 12) + (H.serviceCharge / 12);
-                const buyMortgage = this.homeStats.mortgage;
-                const buyCost = buyMortgage + buyMaint;
-                flows.push({ n: 'Buy Home', cost: buyCost, save: Math.max(0, totalBudget - buyCost), type: 'Buy' });
-
-                // Buy + Lodger
-                if (H.lodger.active) {
-                    const lIncome = H.lodger.income;
-                    const lCost = buyCost - lIncome;
-                    flows.push({ n: 'Buy + Lodger', cost: lCost, save: Math.max(0, totalBudget - lCost), type: 'Buy' });
-                }
-            }
-            return flows;
-        },
-
-        getYear1CashFlows() {
-            if (!this.results) return [];
-            const P = this.i.personal;
-            const H = this.i.home;
-            const totalBudget = P.monthlySavings + P.rent.current;
-            
-            const flows = [];
-
-            // Rent
-            const rentCost = P.rent.current;
-            flows.push({ n: 'Rent', cost: rentCost, save: Math.max(0, totalBudget - rentCost), type: 'Rent' });
-
-            if (this.i.home.active && this.results.possibleB) {
-                // Buy Home
-                const buyMaint = (H.price * H.repairRate / 100 / 12) + (H.serviceCharge / 12);
-                const buyMortgage = this.homeStats.mortgage;
-                const buyCost = buyMortgage + buyMaint;
-                flows.push({ n: 'Buy Home', cost: buyCost, save: Math.max(0, totalBudget - buyCost), type: 'Buy' });
-
-                // Buy + Lodger
-                if (H.lodger.active) {
-                    const lIncome = H.lodger.income;
-                    const lCost = buyCost - lIncome;
-                    flows.push({ n: 'Buy + Lodger', cost: lCost, save: Math.max(0, totalBudget - lCost), type: 'Buy' });
-                }
-            }
-            return flows;
         },
 
         getYear1CashFlows() {
@@ -581,7 +590,11 @@ function calculatorLogic() {
             } else {
                 html += `<li>Although you paid ${fmtK(wBreakdown.interest[idx])} in Mortgage Interest, you gained significant Equity.</li>`;
                 html += `<li>Your property grew in value, acting as a "forced savings" account.</li>`;
-                if (wBreakdown.rent[idx] > 0) html += `<li>You earned rental income (Lodger/BTL) which offset costs.</li>`;
+                if (winner.s === r.stratC) {
+                    html += `<li>You earned tax-efficient lodger income under Rent-a-Room Relief which offset housing costs.</li>`;
+                } else if (winner.type === 'Inv' || winner.type === 'Mix') {
+                    html += `<li>You earned BTL rental income which helped offset ownership costs.</li>`;
+                }
             }
             html += `</ul></div>`;
             
@@ -674,12 +687,12 @@ function calculatorLogic() {
             const y = this.inspectorYear - 1;
             const r = this.results;
             const list = [
-                {name: 'Rent', nw: this.getNW(r.stratA, y), liq: r.stratA.liquidHistory[y], int: r.stratA.totalInterest[y], code: 'A', visible: true},
-                {name: 'Buy Home', nw: this.getNW(r.stratB, y), liq: r.stratB.liquidHistory[y], int: r.stratB.totalInterest[y], code: 'B', visible: r.possibleB && this.i.home.active},
-                {name: 'Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], code: 'C', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
-                {name: 'BTL (Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], code: 'D', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
-                {name: 'BTL (Pers)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], code: 'E', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
-                {name: 'Home+BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], code: 'F', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
+                {name: 'Rent', nw: this.getNW(r.stratA, y), liq: r.stratA.liquidHistory[y], int: r.stratA.totalInterest[y], code: 'A', type: 'Rent', visible: true},
+                {name: 'Buy Home', nw: this.getNW(r.stratB, y), liq: r.stratB.liquidHistory[y], int: r.stratB.totalInterest[y], code: 'B', type: 'Buy', visible: r.possibleB && this.i.home.active},
+                {name: 'Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], code: 'C', type: 'Buy', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
+                {name: 'BTL (Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], code: 'D', type: 'Inv', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
+                {name: 'BTL (Pers)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], code: 'E', type: 'Inv', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
+                {name: 'Home+BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], code: 'F', type: 'Mix', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
             ].filter(s => s.visible).map(s => ({...s, eq: s.nw - s.liq}));
 
             const max = Math.max(...list.map(s=>s.nw)), min = Math.min(...list.map(s=>s.nw));
@@ -689,7 +702,7 @@ function calculatorLogic() {
                 let badgeClass = (s.nw === max) ? 'text-green-700 bg-green-200' : 'text-red-700 bg-red-200';
                 
                 let equityLabel = (s.type === 'Rent') ? '📉 Exit Tax' : '🏠 Equity';
-                let equityVal = (s.type === 'Rent') ? (s.liq - s.nw) : (s.nw - s.liq);
+                let equityVal = (s.type === 'Rent') ? Math.max(0, s.liq - s.nw) : (s.nw - s.liq);
                 
                 return { ...s, highlightClass, badge, badgeClass, equityLabel, equityVal };
             });

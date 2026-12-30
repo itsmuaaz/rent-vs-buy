@@ -71,4 +71,97 @@ describe('BTLStrategy', () => {
         expect(strategy.breakdown.interest[0]).toBeCloseTo(625.00, 1);
         expect(strategy.breakdown.tax[0]).toBeCloseTo(39.58, 1);
     });
+
+    test('Company repayment BTL deducts scheduled principal from coCash (no double-counting)', () => {
+        const input = {
+            personal: {
+                taxBand: 'higher',
+                liquidAssets: 100000,
+                isaBalance: 0,
+                monthlySavings: 0,
+                rent: { current: 0, inflation: 0 },
+                stockGrowth: 0,
+                propertyGrowth: 0,
+                isFTB: false
+            },
+            home: { active: false },
+            btl: {
+                active: true,
+                price: 200000,
+                depositPct: 25,
+                rentYield: 5.0,
+                repairRate: 0,
+                serviceCharge: 0,
+                buyingCost: 0,
+                sellingCostPct: 0,
+                term: 25,
+                rateCompany: 5.0,
+                ratePersonal: 5.0,
+                wrappers: { company: true, personal: false },
+                mortgageType: 'repayment'
+            },
+            settings: {}
+        };
+        const rates = Engine.getTaxRates('higher');
+        const strategy = new Engine.BTLStrategy('BTL Co Repay', input, 'company');
+
+        const pmt = Engine.calculateMortgage(150000, 5.0, 25);
+        const interest = 150000 * (5.0 / 1200);
+        const scheduledPrincipal = pmt - interest;
+        const rentIncome = (200000 * 0.05) / 12;
+        const profit = rentIncome - interest;
+        const tax = Math.max(0, profit * rates.corp);
+
+        strategy.simulateMonth(0, input, rates);
+        expect(strategy.coCash).toBeCloseTo(profit - tax - scheduledPrincipal, 2);
+        expect(strategy.cumulativeFees).toBe(Engine.calculateStampDuty(200000, 'company', false));
+    });
+
+    test('Personal repayment BTL deducts full totalPaid from personal cash flow and honors 0 sellingCostPct', () => {
+        const input = {
+            personal: {
+                taxBand: 'basic',
+                liquidAssets: 100000,
+                isaBalance: 0,
+                monthlySavings: 2000,
+                rent: { current: 0, inflation: 0 },
+                stockGrowth: 0,
+                propertyGrowth: 0,
+                isFTB: false
+            },
+            home: { active: false },
+            btl: {
+                active: true,
+                price: 200000,
+                depositPct: 25,
+                rentYield: 5.0,
+                repairRate: 0,
+                serviceCharge: 0,
+                buyingCost: 0,
+                sellingCostPct: 0,
+                term: 25,
+                rateCompany: 5.0,
+                ratePersonal: 5.0,
+                wrappers: { company: false, personal: true },
+                mortgageType: 'repayment'
+            },
+            settings: {}
+        };
+        const rates = Engine.getTaxRates('basic');
+        const strategy = new Engine.BTLStrategy('BTL Pers Repay', input, 'personal');
+        const startCash = strategy.isa + strategy.gia;
+
+        const pmt = Engine.calculateMortgage(150000, 5.0, 25);
+        const interest = 150000 * (5.0 / 1200);
+        const rentIncome = (200000 * 0.05) / 12;
+        const tax = Math.max(0, rentIncome * rates.income - interest * Engine.TAX_CONFIG.section24ReliefRate);
+        const expectedSurplus = 2000 + (rentIncome - pmt - tax);
+
+        strategy.simulateMonth(0, input, rates);
+        expect((strategy.isa + strategy.gia) - startCash).toBeCloseTo(expectedSurplus, 2);
+
+        strategy.calculateExit(1, input, rates);
+        // With 0 growth, 0 selling fee, and 0 property gain, liquid net worth equals gross net worth
+        expect(strategy.netWorthLiquid[0]).toBeCloseTo(strategy.netWorth[0], 2);
+    });
 });

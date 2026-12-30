@@ -21,11 +21,12 @@ Most calculators just compare "Mortgage vs Rent". This tool goes deeper, modelin
     *   Home + Buy-to-Let Combo
 *   **Transparency Mode (Audit):** Click the "Audit" button to see exactly how your numbers were calculated (Stamp Duty, Amortization, Tax) with step-by-step proofs.
 *   **True Valuation Modes:** Toggle between **Gross Equity** (Paper Wealth) and **Liquid Cash** (What you'd actually have if you sold everything today, after paying all taxes and fees).
-*   **Advanced UK Tax Engine:** Accurately models:
-    *   Stamp Duty Land Tax (SDLT) including Additional Dwelling Supplement.
-    *   Section 24 (Mortgage Interest Relief restrictions).
-    *   Capital Gains Tax & Dividend Tax.
-    *   Corporation Tax for Ltd Companies.
+*   **Advanced UK Tax Engine (2026/27 & 2027/28):** Accurately models:
+    *   England & Northern Ireland Stamp Duty Land Tax (SDLT), including FTB relief and the 5% additional/company surcharge.
+    *   Toggle between current **2026/27** rates (20%/40%/45% property income, 20% Section 24 relief) and **2027/28** Budget 2026 rates (24%/44%/49% property income, 24% Section 24 relief).
+    *   Unified Capital Gains Tax (18%/24%, £3,000 allowance) with BTL SDLT included in acquisition cost basis, plus 2026/27 Dividend Tax (10.75%/35.75%/39.35%).
+    *   UK marginal Corporation Tax for Ltd Companies (19% up to £50k, 26.5% marginal relief £50k–£250k, 25% above £250k).
+*   **Real-World Cashflow & Growth:** Optional annual budget/wage growth (defaults to 3% matching rent inflation), exact effective APY stock compounding, and explicit warnings if a strategy runs out of liquid cash to cover monthly costs.
 *   **Stress Testing:** One-click simulation of market crashes (Stock Market -30% or Property Market -15%) to see if your strategy survives a recession.
 
 ---
@@ -38,7 +39,7 @@ Most calculators just compare "Mortgage vs Rent". This tool goes deeper, modelin
 *   **UI Framework:** [Alpine.js](https://alpinejs.dev/) for reactive state management.
 *   **Styling:** [TailwindCSS](https://tailwindcss.com/) (CDN for zero-build setup).
 *   **Visualization:** [Chart.js](https://www.chartjs.org/).
-*   **Testing:** [Jest](https://jestjs.io/) for logic verification + [Husky](https://typicode.github.io/husky/) for pre-commit hooks.
+*   **Testing & CI:** [Jest](https://jestjs.io/) for logic verification, [HTMLHint](https://htmlhint.com/), JS syntax checks across all scripts, [Husky](https://typicode.github.io/husky/) pre-commit hooks, and GitHub Actions CI.
 *   **Type Safety:** TypeScript (JSDoc) + `npm run typecheck`.
 
 ### Architecture

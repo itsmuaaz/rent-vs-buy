@@ -1,13 +1,18 @@
 const fs = require('fs');
 const vm = require('vm');
 
+const files = ['engine.js', 'audit.js', 'app.js'];
+let currentFile = '';
+
 try {
-    const scriptContent = fs.readFileSync('app.js', 'utf8');
-    // Check syntax
-    new vm.Script(scriptContent);
-    console.log('✅ UI JavaScript Syntax OK');
+    for (const file of files) {
+        currentFile = file;
+        const scriptContent = fs.readFileSync(file, 'utf8');
+        new vm.Script(scriptContent, { filename: file });
+    }
+    console.log(`✅ JavaScript Syntax OK (${files.join(', ')})`);
 } catch (e) {
-    console.error('❌ UI JavaScript Syntax Error:');
-    console.error(e.message);
+    console.error(`❌ JavaScript Syntax Error in ${currentFile || 'unknown file'}:`);
+    console.error(e.stack || e.message);
     process.exit(1);
 }

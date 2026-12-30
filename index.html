@@ -25,7 +25,7 @@
         .input-label { display: block; font-size: 0.875rem; font-weight: 500; color: #374151; margin-bottom: 0.25rem; }
         .input-field { width: 100%; border-radius: 0.375rem; border: 1px solid #d1d5db; padding: 0.5rem; font-size: 1rem; transition: border-color 0.15s; }
         @media (min-width: 768px) { .input-field { font-size: 0.875rem; } }
-        .input-field:focus { outline: none; border-color: #2563eb; ring: 2px solid #2563eb; }
+        .input-field:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 2px #2563eb; }
         canvas { max-height: 400px; }
         .has-tooltip { position: relative; cursor: help; border-bottom: 1px dashed #9ca3af; }
         .tooltip { visibility: hidden; width: 200px; background-color: #1f2937; color: #fff; text-align: center; border-radius: 6px; padding: 5px; position: absolute; z-index: 100; bottom: 125%; left: 50%; margin-left: -100px; opacity: 0; transition: opacity 0.3s; font-size: 0.75rem; font-weight: normal; pointer-events: none; }
@@ -53,11 +53,11 @@
                 🇬🇧 UK Property Strategy Simulator
             </h1>
             <div class="flex items-center gap-3 no-print">
-                <a href="https://github.com/itsmuaaz/rent-vs-buy" target="_blank" class="text-sm bg-gray-50 text-gray-700 px-3 py-1 rounded hover:bg-gray-100 transition flex items-center gap-2 border border-gray-200">
+                <a href="https://github.com/itsmuaaz/rent-vs-buy" target="_blank" rel="noopener noreferrer" class="text-sm bg-gray-50 text-gray-700 px-3 py-1 rounded hover:bg-gray-100 transition flex items-center gap-2 border border-gray-200">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
                     GitHub
                 </a>
-                <button @click="copyLink" class="text-sm bg-indigo-50 text-indigo-700 px-3 py-1 rounded hover:bg-indigo-100 transition" x-text="copied ? 'Copied! ✅' : 'Share 🔗'"></button>
+                <button @click="copyLink" class="text-sm bg-indigo-50 text-indigo-700 px-3 py-1 rounded hover:bg-indigo-100 transition" x-text="shareStatus === 'copied' ? 'Copied! ✅' : (shareStatus === 'url-updated' ? 'URL Updated 🔗' : 'Share 🔗')"></button>
             </div>
         </div>
     </header>
@@ -106,7 +106,7 @@
                                           @click="lockedBudget = !lockedBudget"
                                           x-text="lockedBudget ? '🔒 Locked' : '🔓 Unlocked'">
                                     </span>
-                                    <span class="tooltip w-48 right-0 bottom-full mb-1 translate-x-0 left-auto margin-0">
+                                    <span class="tooltip w-48 right-0 bottom-full mb-1 translate-x-0 left-auto m-0">
                                         <strong>Budget Lock:</strong> When locked, changing Rent automatically adjusts Savings (and vice versa) to keep your Total Budget constant.
                                     </span>
                                 </div>
@@ -122,7 +122,7 @@
                             <span x-text="`£${(i.personal.monthlySavings + i.personal.rent.current).toLocaleString()}`"></span>
                         </div>
                         <div class="mt-1 opacity-90">
-                            Fixed budget assumption. If buying is cheaper than rent, the surplus is <strong>automatically invested</strong>.
+                            Shared budget assumption (grows with Budget Growth %). If buying is cheaper than rent, the surplus is <strong>automatically invested</strong>.
                         </div>
                     </div>
 
@@ -149,7 +149,7 @@
                     <div x-show="showAdv" x-collapse class="space-y-3 p-3 bg-gray-50 rounded-lg border border-gray-100 mt-2">
                         <div class="flex justify-between items-center mb-1">
                             <span class="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Assumptions</span>
-                            <button @click="i.personal.stockGrowth=7; i.personal.propertyGrowth=3; i.personal.rent.inflation=3;" class="text-[10px] text-indigo-500 hover:underline">Reset to UK Avg 🇬🇧</button>
+                            <button @click="i.personal.stockGrowth=7; i.personal.propertyGrowth=3; i.personal.rent.inflation=3; i.personal.budgetGrowth=3;" class="text-[10px] text-indigo-500 hover:underline">Reset to UK Avg 🇬🇧</button>
                         </div>
                         
                         <div class="grid grid-cols-2 gap-2">
@@ -169,11 +169,20 @@
                             </div>
                         </div>
 
-                        <div class="input-group">
-                            <label class="input-label"><span class="has-tooltip">Rent Inflation (%)<span class="tooltip">Annual increase in rent price. Historically matches wage growth (~3%).</span></span></label>
-                            <div class="flex flex-col gap-1">
-                                <input type="number" x-model.number="i.personal.rent.inflation" class="input-field" step="0.1">
-                                <input type="range" x-model.number="i.personal.rent.inflation" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                        <div class="grid grid-cols-2 gap-2">
+                            <div class="input-group mb-0">
+                                <label class="input-label"><span class="has-tooltip">Rent Inflation (%)<span class="tooltip">Annual increase in rent price. Historically matches wage growth (~3%).</span></span></label>
+                                <div class="flex flex-col gap-1">
+                                    <input type="number" x-model.number="i.personal.rent.inflation" class="input-field" step="0.1">
+                                    <input type="range" x-model.number="i.personal.rent.inflation" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                                </div>
+                            </div>
+                            <div class="input-group mb-0">
+                                <label class="input-label"><span class="has-tooltip">Budget Growth (%)<span class="tooltip">Annual budget/wage growth applied to your total monthly budget. Set to 0% for a fixed nominal budget.</span></span></label>
+                                <div class="flex flex-col gap-1">
+                                    <input type="number" x-model.number="i.personal.budgetGrowth" class="input-field" step="0.1" min="0" max="10">
+                                    <input type="range" x-model.number="i.personal.budgetGrowth" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                                </div>
                             </div>
                         </div>
                         
@@ -186,10 +195,17 @@
                                     <option value="additional">Additional (45%)</option>
                                 </select>
                             </div>
-                            <div class="flex items-center justify-between">
-                                 <label class="input-label mb-0">First Time Buyer?</label>
-                                 <input type="checkbox" x-model="i.personal.isFTB" class="w-5 h-5 text-blue-600 rounded">
+                            <div class="input-group mb-0">
+                                <label class="input-label"><span class="has-tooltip">Tax Regime<span class="tooltip">Compare current 2026/27 UK tax rules against announced Budget 2026 property income tax rates for 2027/28 (24%/44%/49%).</span></span></label>
+                                <select x-model="i.settings.taxYear" class="input-field">
+                                    <option value="2026/27">2026/27 (Current)</option>
+                                    <option value="2027/28">2027/28 (Budget 2026: 24/44/49% Prop)</option>
+                                </select>
                             </div>
+                        </div>
+                        <div class="flex items-center justify-between pt-1">
+                            <label class="input-label mb-0">First Time Buyer?</label>
+                            <input type="checkbox" x-model="i.personal.isFTB" class="w-5 h-5 text-blue-600 rounded">
                         </div>
                     </div>
                 </div>
@@ -442,6 +458,14 @@
                 </template>
             </div>
 
+            <div x-show="cashflowWarnings.length > 0" class="mb-4 bg-amber-50 border-l-4 border-amber-500 p-4 shadow-sm" x-cloak>
+                <template x-for="warn in cashflowWarnings">
+                    <p class="text-amber-800 font-medium text-sm flex items-center gap-2">
+                        <span>⚠️</span> <span x-text="warn"></span>
+                    </p>
+                </template>
+            </div>
+
             <!-- 1. Headline (The Verdict) -->
             <div class="bg-indigo-600 text-white p-6 rounded-lg shadow-md mb-4" x-html="headlineHTML"></div>
 
@@ -553,11 +577,13 @@
                                 <div class="text-xs font-bold text-gray-500 uppercase truncate pr-2" x-text="s.name"></div>
                                 <span x-show="s.badge" class="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full" :class="s.badgeClass" x-text="s.badge"></span>
                             </div>
-                            <div class="text-xl font-bold text-gray-800" x-text="`£${Math.round(s.nw/1000).toLocaleString()}k`"></div>
+                            <div class="text-xl font-bold text-gray-800" x-text="formatCurrencyK(s.nw)"></div>
                             <div class="text-xs text-gray-500 mt-2 space-y-1 border-t border-black/5 pt-2">
-                                <div class="flex justify-between"><span>💵 Cash:</span><span x-text="`£${Math.round(s.liq/1000)}k`"></span></div>
-                                <div class="flex justify-between"><span x-text="s.equityLabel"></span><span x-text="`£${Math.round(s.equityVal/1000)}k`"></span></div>
-                                <div class="flex justify-between text-red-400" title="Cumulative Interest Paid"><span>📉 Interest:</span><span x-text="`£${Math.round(s.int/1000)}k`"></span></div>
+                                <div class="flex justify-between"><span>💵 Cash:</span><span x-text="formatCurrencyK(s.liq)"></span></div>
+                                <div class="flex justify-between"><span x-text="s.equityLabel"></span><span x-text="formatCurrencyK(s.equityVal)"></span></div>
+                                <div class="flex justify-between text-red-400" title="Cumulative Interest Paid"><span>📉 Interest:</span><span x-text="formatCurrencyK(s.int)"></span></div>
+                                <div x-show="s.shortfall > 0" class="flex justify-between text-amber-700 font-medium" title="Active unfunded monthly deficit after liquid assets hit £0 (repaid by future surpluses)"><span>⚠️ Shortfall:</span><span x-text="`-${formatShortfall(s.shortfall)}`"></span></div>
+                                <div x-show="s.coShortfall > 0" class="flex justify-between text-amber-700 font-medium" title="Cumulative Ltd Co cashflow deficit requiring director cash injection"><span>⚠️ Co. Deficit:</span><span x-text="`-${formatShortfall(s.coShortfall)}`"></span></div>
                             </div>
                         </div>
                     </template>
@@ -728,11 +754,11 @@
                 <p class="mb-2 font-medium" x-text="taxConfig ? `Based on UK Tax Rules for ${taxConfig.taxYear} (effective ${taxConfig.effectiveDate}).` : 'Based on UK Tax Rules for 2026/27 (effective April 2026).'">Based on UK Tax Rules for 2026/27 (effective April 2026).</p>
                 <p>
                     Includes: <span x-text="taxConfig ? `${taxConfig.sdltJurisdiction} SDLT (0% on first £${(taxConfig.sdlt.bands[0].limit/1000).toFixed(0)}k, FTB Relief up to £${(taxConfig.sdlt.ftbZeroLimit/1000).toFixed(0)}k, +${Math.round(taxConfig.sdlt.additionalSurcharge*100)}% surcharge)` : 'England & Northern Ireland SDLT (0% on first £125k, FTB Relief up to £300k, +5% surcharge)'">England &amp; Northern Ireland SDLT (0% on first £125k, FTB Relief up to £300k, +5% surcharge)</span> &bull; <span x-text="taxConfig ? `Rent-a-Room (£${(taxConfig.rentARoomLimit/1000).toFixed(1)}k)` : 'Rent-a-Room (£7.5k)'">Rent-a-Room (£7.5k)</span> <br>
-                    <span x-text="taxConfig ? `CGT (${Math.round(taxConfig.bands.basic.cgt*100)}%/${Math.round(taxConfig.bands.higher.cgt*100)}%)` : 'CGT (18%/24%)'">CGT (18%/24%)</span> &bull; <span x-text="taxConfig ? `Dividend Tax (${(taxConfig.bands.basic.div*100).toFixed(2)}%/${(taxConfig.bands.higher.div*100).toFixed(2)}%/${(taxConfig.bands.additional.div*100).toFixed(2)}%)` : 'Dividend Tax (10.75%/35.75%/39.35%)'">Dividend Tax (10.75%/35.75%/39.35%)</span> &bull; <span x-text="taxConfig ? `Corp Tax (${Math.round(taxConfig.bands.basic.corp*100)}%)` : 'Corp Tax (19%)'">Corp Tax (19%)</span>
+                    <span x-text="taxConfig ? `Property Income (${Math.round(taxConfig.bands.basic.propertyIncome*100)}%/${Math.round(taxConfig.bands.higher.propertyIncome*100)}%/${Math.round(taxConfig.bands.additional.propertyIncome*100)}%)` : 'Property Income (20%/40%/45%)'">Property Income (20%/40%/45%)</span> &bull; <span x-text="taxConfig ? `CGT (${Math.round(taxConfig.bands.basic.cgt*100)}%/${Math.round(taxConfig.bands.higher.cgt*100)}%)` : 'CGT (18%/24%)'">CGT (18%/24%)</span> &bull; <span x-text="taxConfig ? `Dividend Tax (${(taxConfig.bands.basic.div*100).toFixed(2)}%/${(taxConfig.bands.higher.div*100).toFixed(2)}%/${(taxConfig.bands.additional.div*100).toFixed(2)}%)` : 'Dividend Tax (10.75%/35.75%/39.35%)'">Dividend Tax (10.75%/35.75%/39.35%)</span> &bull; <span x-text="taxConfig ? `Corp Tax (${Math.round(taxConfig.corpTax.smallRate*100)}%–${Math.round(taxConfig.corpTax.mainRate*100)}%)` : 'Corp Tax (19%–25%)'">Corp Tax (19%–25%)</span>
                 </p>
                 <p class="mt-3 text-[10px] opacity-75">
-                    Tax rules updated for 2026/27 (v2026.2.0). <strong>Not financial advice.</strong><br>
-                    Last updated: <span id="last-updated-timestamp">2026-12-24 15:22:19 UTC</span>
+                    <span x-text="taxConfig ? `Tax rules active: ${taxConfig.taxYear} (supports 2026/27 & 2027/28, v2026.3.0).` : 'Tax rules updated for 2026/27 & 2027/28 (v2026.3.0).'">Tax rules updated for 2026/27 &amp; 2027/28 (v2026.3.0).</span> <strong>Not financial advice.</strong><br>
+                    Last updated: <span id="last-updated-timestamp">2026-12-30 01:10:00 UTC</span>
                 </p>
             </footer>
         </main>
@@ -774,8 +800,8 @@
         <symbol id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></symbol>
         <symbol id="icon-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></symbol>
     </svg>
-    <script src="engine.js?v=cachebust1"></script>
-    <script src="audit.js?v=cachebust1"></script>
-    <script src="app.js?v=cachebust1"></script>
+    <script src="engine.js?v=2026.3.0"></script>
+    <script src="audit.js?v=2026.3.0"></script>
+    <script src="app.js?v=2026.3.0"></script>
 </body>
 </html>

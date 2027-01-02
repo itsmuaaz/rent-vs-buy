@@ -645,3 +645,263 @@ describe('Post-Merge Review UI & Audit Fixes', () => {
         expect(app.cashflowWarnings).toEqual([]);
     });
 });
+
+describe('Phase 3: Mobile Tabs, Strategy Scout Wizard & Scenario Snapshots', () => {
+    let app;
+    let store;
+
+    beforeEach(() => {
+        store = {};
+        global.localStorage = {
+            getItem: jest.fn((k) => (k in store ? store[k] : null)),
+            setItem: jest.fn((k, v) => { store[k] = String(v); }),
+            removeItem: jest.fn((k) => { delete store[k]; })
+        };
+        global.window.location = { href: 'https://example.com/', search: '', toString: () => 'https://example.com/' };
+        global.window.history = { replaceState: jest.fn() };
+        app = calculatorLogic();
+        app.$watch = jest.fn();
+        app.updateCharts = jest.fn();
+        app.calculateMatrixDebounced = jest.fn();
+    });
+
+    test('mobileTab defaults to results and scrollToCharts switches back from inputs', () => {
+        expect(app.mobileTab).toBe('results');
+
+        app.setMobileTab('inputs');
+        expect(app.mobileTab).toBe('inputs');
+
+        const mockScroll = jest.fn();
+        global.document.getElementById = jest.fn(() => ({ scrollIntoView: mockScroll }));
+        app.scrollToCharts();
+        expect(app.mobileTab).toBe('results');
+        expect(mockScroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+
+        app.setMobileTab('results');
+        expect(app.updateCharts).toHaveBeenCalled();
+    });
+
+    test('inspectorData and miniResult use unified Chart.js strategy colors and full names', () => {
+        app.i.personal.liquidAssets = 200000;
+        app.i.home.active = true;
+        app.i.home.lodger.active = true;
+        app.i.btl.active = true;
+        app.i.btl.wrappers = { company: true, personal: true };
+        app.calculate();
+
+        const cards = app.inspectorData;
+        expect(cards.find(c => c.code === 'A').accentColor).toBe('#94a3b8');
+        expect(cards.find(c => c.code === 'B').accentColor).toBe('#3b82f6');
+        expect(cards.find(c => c.code === 'C').accentColor).toBe('#10b981');
+        expect(cards.find(c => c.code === 'C').name).toBe('Buy Home + Lodger');
+        expect(cards.find(c => c.code === 'D').accentColor).toBe('#8b5cf6');
+        expect(cards.find(c => c.code === 'D').name).toBe('BTL (Ltd Co)');
+        expect(cards.find(c => c.code === 'E').accentColor).toBe('#f97316');
+        expect(cards.find(c => c.code === 'E').name).toBe('BTL (Personal)');
+        expect(cards.find(c => c.code === 'F').accentColor).toBe('#eab308');
+    });
+
+    test('Strategy Scout Wizard stays non-blocking on load, branches cleanly, and uses watcher-safe applyState', () => {
+        const watchers = {};
+        app.$watch = jest.fn((prop, cb) => { watchers[prop] = cb; });
+        app.$nextTick = (cb) => cb();
+        app.init();
+
+        // Must NOT auto-open blocking modal on fresh load; shows dismissible CTA banner instead
+        expect(app.wizardOpen).toBe(false);
+        expect(app.showScoutBanner).toBe(true);
+
+        app.dismissScoutBanner();
+        expect(app.showScoutBanner).toBe(false);
+        expect(store.rentVsBuyScoutDismissed_v1).toBe('1');
+
+        // Walk through 4-step wizard with BTL "maybe" + "both" + "averages" + ISA clamping
+        app.openWizard();
+        expect(app.wizardOpen).toBe(true);
+        expect(app.wizardStep).toBe(1);
+
+        app.wizard.rentCurrent = 1800;
+        app.wizard.monthlySavings = 1200;
+        app.wizard.liquidAssets = 100000;
+        app.wizard.isaBalance = 150000; // Exceeds liquidAssets -> must be clamped
+
+        app.wizardNext();
+        expect(app.wizardStep).toBe(2);
+        app.wizard.buyHome = true;
+        app.wizard.homePrice = 400000;
+        app.wizard.homeDepositPct = 15;
+        app.wizard.hasLodger = true;
+        app.wizard.lodgerIncome = 625;
+
+        app.wizardNext();
+        expect(app.wizardStep).toBe(3);
+        app.wizard.btlInterest = 'maybe';
+        app.wizard.btlWrapper = 'both';
+        app.wizard.btlPrice = 220000;
+        app.wizard.btlDepositPct = 25;
+
+        app.wizardNext();
+        expect(app.wizardStep).toBe(4);
+        app.wizard.stockGrowth = 11.0;
+        app.setWizardMarketMode('averages'); // Resets to UK averages 7/3/3/3
+        expect(app.wizard.stockGrowth).toBe(7.0);
+        expect(app.wizard.propertyGrowth).toBe(3.0);
+        app.wizard.taxBand = 'additional';
+        app.wizard.taxYear = '2027/28';
+
+        app.wizardBack();
+        expect(app.wizardStep).toBe(3);
+        app.wizardNext();
+        expect(app.wizardStep).toBe(4);
+
+        app.setMobileTab('inputs');
+        app.completeWizard();
+
+        expect(app.wizardOpen).toBe(false);
+        expect(app.mobileTab).toBe('results');
+        expect(app.i.personal.rent.current).toBe(1800);
+        expect(app.i.personal.monthlySavings).toBe(1200);
+        expect(app.i.personal.isaBalance).toBe(100000);
+        expect(app.i.home.active).toBe(true);
+        expect(app.i.home.price).toBe(400000);
+        expect(app.i.home.lodger.active).toBe(true);
+        expect(app.i.btl.active).toBe(true);
+        expect(app.i.btl.wrappers).toEqual({ company: true, personal: true });
+        expect(app.i.personal.stockGrowth).toBe(7.0);
+        expect(app.i.personal.taxBand).toBe('additional');
+        expect(app.i.settings.taxYear).toBe('2027/28');
+        expect(app.lockedTotal).toBe(3000);
+    });
+
+    test('Scenario Snapshots: save, compare delta after edits, load back, clear, and sanitize corrupted storage', () => {
+        app.calculate();
+        expect(app.snapshot).toBeNull();
+        expect(app.snapshotComparison).toBeNull();
+
+        app.snapshotLabelInput = '  Baseline 10%  ';
+        app.saveSnapshot();
+        expect(app.snapshot).not.toBeNull();
+        expect(app.snapshot.label).toBe('Baseline 10%');
+        expect(app.snapshotSaveOpen).toBe(false);
+        expect(store.rentVsBuySnapshot_v1).toBeDefined();
+
+        // Identical inputs => delta is £0k
+        const same = app.snapshotComparison;
+        expect(same.label).toBe('Baseline 10%');
+        expect(same.diffFormatted).toBe('£0k');
+
+        // Change stock growth so current differs from snapshot
+        app.i.personal.stockGrowth = 10.0;
+        app.calculate();
+        const changed = app.snapshotComparison;
+        expect(Math.abs(changed.diff)).toBeGreaterThan(1000);
+
+        // Load restores saved inputs
+        app.loadSnapshot();
+        expect(app.i.personal.stockGrowth).toBe(7.0);
+
+        // Clear removes snapshot from memory and storage
+        app.clearSnapshot();
+        expect(app.snapshot).toBeNull();
+        expect(store.rentVsBuySnapshot_v1).toBeUndefined();
+
+        // Malicious / malformed persisted snapshot is strictly sanitized on init
+        store.rentVsBuySnapshot_v1 = JSON.stringify({
+            label: '   My <script>alert(1)</script> Snapshot With A Very Long Label Name Beyond Forty Chars   ',
+            strategyCode: 'INVALID',
+            i: {
+                personal: { taxBand: '<img src=x>', liquidAssets: -500 },
+                settings: { taxYear: '1999/00' }
+            },
+            view: { simYears: 999, valuationMode: 'fake' }
+        });
+        const fresh = calculatorLogic();
+        fresh.$watch = jest.fn();
+        fresh.updateCharts = jest.fn();
+        fresh.calculateMatrixDebounced = jest.fn();
+        fresh.init();
+        expect(fresh.snapshot.strategyCode).toBe('A');
+        expect(fresh.snapshot.label.length).toBeLessThanOrEqual(40);
+        expect(fresh.snapshot.label).not.toContain('<');
+        expect(fresh.snapshot.label).not.toContain('>');
+        expect(fresh.snapshot.i.personal.taxBand).toBe('higher');
+        expect(fresh.snapshot.i.personal.liquidAssets).toBe(0);
+        expect(fresh.snapshot.i.settings.taxYear).toBe('2026/27');
+        expect(fresh.snapshot.view.simYears).toBe(40);
+        expect(fresh.snapshot.view.valuationMode).toBe('liquid');
+    });
+
+    test('init hides Scout banner when share link ?data= is present', () => {
+        const b64 = encodeBase64Utf8(JSON.stringify({ i: { personal: { liquidAssets: 75000 } } }));
+        global.window.location = { href: `https://example.com/?data=${encodeURIComponent(b64)}`, search: `?data=${encodeURIComponent(b64)}`, toString: () => 'https://example.com/' };
+        const sharedApp = calculatorLogic();
+        sharedApp.$watch = jest.fn();
+        sharedApp.updateCharts = jest.fn();
+        sharedApp.calculateMatrixDebounced = jest.fn();
+        sharedApp.init();
+        expect(sharedApp.showScoutBanner).toBe(false);
+        expect(sharedApp.wizardOpen).toBe(false);
+    });
+
+    test('openWizard preserves custom marketMode when growth rates differ from UK averages', () => {
+        app.openWizard();
+        expect(app.wizard.marketMode).toBe('averages');
+
+        app.i.personal.stockGrowth = 9.5;
+        app.openWizard();
+        expect(app.wizard.marketMode).toBe('custom');
+        expect(app.wizard.stockGrowth).toBe(9.5);
+    });
+
+    test('snapshotComparison uses shared current inflation deflator when inflationAdjusted is enabled', () => {
+        app.calculate();
+        app.saveSnapshot('Nominal Baseline');
+        const nominalSnap = app.snapshotComparison.snapshotVal;
+        expect(nominalSnap).toBeGreaterThan(0);
+
+        app.i.settings.inflationAdjusted = true;
+        app.calculate();
+        const realSnap3 = app.snapshotComparison.snapshotVal;
+        expect(realSnap3).toBeLessThan(nominalSnap);
+
+        app.i.personal.rent.inflation = 6.0;
+        app.calculate();
+        const realSnap6 = app.snapshotComparison.snapshotVal;
+        expect(realSnap6).toBeLessThan(realSnap3);
+    });
+
+    test('save(), completeWizard(), and loadSnapshot() handle throwing localStorage cleanly, clear lodger, and restore view state', () => {
+        // Save a snapshot with non-default view state first
+        app.simYears = 25;
+        app.inspectorYear = 25;
+        app.valuationMode = 'gross';
+        app.i.settings.inflationAdjusted = true;
+        app.calculate();
+        app.saveSnapshot('Saved 25y Gross');
+
+        // Switch localStorage.setItem to throw (Safari Private Mode / full quota)
+        global.localStorage.setItem = jest.fn(() => { throw new Error('QuotaExceededError'); });
+
+        // completeWizard must still finish without throwing, close modal, switch tab, and clear lodger
+        app.openWizard();
+        app.wizard.buyHome = false;
+        app.wizard.hasLodger = true;
+        app.setMobileTab('inputs');
+        expect(() => app.completeWizard()).not.toThrow();
+        expect(app.wizardOpen).toBe(false);
+        expect(app.mobileTab).toBe('results');
+        expect(app.i.home.active).toBe(false);
+        expect(app.i.home.lodger.active).toBe(false);
+
+        // loadSnapshot must still finish without throwing and restore view + inflation state
+        app.simYears = 10;
+        app.valuationMode = 'liquid';
+        app.i.settings.inflationAdjusted = false;
+        expect(() => app.loadSnapshot()).not.toThrow();
+        expect(app.simYears).toBe(25);
+        expect(app.inspectorYear).toBe(25);
+        expect(app.valuationMode).toBe('gross');
+        expect(app.i.settings.inflationAdjusted).toBe(true);
+    });
+});
+

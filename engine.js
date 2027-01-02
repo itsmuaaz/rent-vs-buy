@@ -356,7 +356,7 @@ Engine.Strategy = class Strategy {
         if (this.peakShortfall > 0 && this.firstShortfallYear === null) {
             this.firstShortfallYear = this.netWorth.length;
         }
-        const activeCoShortfall = Math.max(0, coShortfall);
+        const activeCoShortfall = coShortfall < 0.01 ? 0 : coShortfall;
         if (activeCoShortfall > this.peakCoShortfall) this.peakCoShortfall = activeCoShortfall;
         this.coShortfallHistory.push(activeCoShortfall);
         this.peakCoShortfallHistory.push(this.peakCoShortfall);
@@ -384,6 +384,7 @@ Engine.Strategy = class Strategy {
             if (this.unfundedShortfall > 0) {
                 const repay = Math.min(surplus, this.unfundedShortfall);
                 this.unfundedShortfall -= repay;
+                if (this.unfundedShortfall < 0.01) this.unfundedShortfall = 0;
                 surplus -= repay;
             }
             if (surplus > 0) {
@@ -409,6 +410,7 @@ Engine.Strategy = class Strategy {
                     this.isa = (this.isa - neededFromIsa) * stockM;
                 } else {
                     this.unfundedShortfall += (neededFromIsa - this.isa);
+                    if (this.unfundedShortfall < 0.01) this.unfundedShortfall = 0;
                     this.isa = 0;
                 }
                 this.gia = 0;
@@ -561,6 +563,8 @@ Engine.BuyStrategy = class BuyStrategy extends Engine.Strategy {
         this.cumulativeMaint = 0;
         /** @type {number} */
         this.cumulativeFees = acq.stamp + H.buyingCost;
+        /** @type {number} */
+        this.cumulativeTax = 0;
     }
 
     /**
@@ -601,6 +605,7 @@ Engine.BuyStrategy = class BuyStrategy extends Engine.Strategy {
                 taxable = (l - cfg.rentARoomLimit / 12);
             }
             let tax = Math.max(0, taxable * rates.propertyIncome);
+            this.cumulativeTax += tax;
             netL = l - tax;
             this.cumulativeDead -= netL;
         }
@@ -656,7 +661,7 @@ Engine.BuyStrategy = class BuyStrategy extends Engine.Strategy {
                 maintenance: this.cumulativeMaint,
                 fees: this.cumulativeFees,
                 rent: 0, 
-                tax: 0 
+                tax: this.cumulativeTax 
             }
         );
     }
@@ -1057,7 +1062,8 @@ Engine.HybridStrategy = class HybridStrategy extends Engine.Strategy {
             const baseProfit = Math.max(0, this.annualCoProfit);
             bProceeds -= (Engine.calculateCorpTax(baseProfit + bGain, taxYear) - Engine.calculateCorpTax(baseProfit, taxYear));
         }
-        const bLiquid = Math.max(0, (bProceeds + this.coCash) * (1 - rates.div));
+        const totalCoCash = bProceeds + this.coCash;
+        const bLiquid = totalCoCash > 0 ? totalCoCash * (1 - rates.div) : totalCoCash;
         
         const coCashAfterDiv = this.coCash > 0 ? this.coCash * (1 - rates.div) : this.coCash;
         const liqHist = this.isa + this.gia + coCashAfterDiv; 
@@ -1233,7 +1239,7 @@ Engine.getExitVal = function(isa, gia, giaBasis, houseV, debt, type, rates, cash
             proceeds -= corpTax;
         }
         const totalCoCash = proceeds + cashCo;
-        coLiquid = Math.max(0, totalCoCash * (1 - rates.div));
+        coLiquid = totalCoCash > 0 ? totalCoCash * (1 - rates.div) : totalCoCash;
     } else if (type !== 'none') {
         if (houseV > 0) {
             const sellFee = houseV * sellCostPct;
@@ -1448,17 +1454,27 @@ Engine.adjustForInflation = function(nominalResults, ratePct) {
         if (Array.isArray(strat.deadMoney)) {
             strat.deadMoney = deflateCumulative(strat.deadMoney, day0Fees);
         }
+        const deflateRunningPeak = (/** @type {number[]} */ peakArr, /** @type {number[] | undefined} */ realActiveArr) => {
+            let realPeak = 0;
+            return peakArr.map((/** @type {number} */ v, /** @type {number} */ i) => {
+                const prevNom = i === 0 ? 0 : peakArr[i - 1];
+                if (v > prevNom) realPeak = Math.max(realPeak, adjust(v, i + 1));
+                if (realActiveArr && realActiveArr[i] > realPeak) realPeak = realActiveArr[i];
+                return realPeak;
+            });
+        };
+
         if (Array.isArray(strat.shortfallHistory)) {
             strat.shortfallHistory = strat.shortfallHistory.map((/** @type {number} */ v, /** @type {number} */ i) => adjust(v, i + 1));
         }
         if (Array.isArray(strat.peakShortfallHistory)) {
-            strat.peakShortfallHistory = strat.peakShortfallHistory.map((/** @type {number} */ v, /** @type {number} */ i) => adjust(v, i + 1));
+            strat.peakShortfallHistory = deflateRunningPeak(strat.peakShortfallHistory, strat.shortfallHistory);
         }
         if (Array.isArray(strat.coShortfallHistory)) {
             strat.coShortfallHistory = strat.coShortfallHistory.map((/** @type {number} */ v, /** @type {number} */ i) => adjust(v, i + 1));
         }
         if (Array.isArray(strat.peakCoShortfallHistory)) {
-            strat.peakCoShortfallHistory = strat.peakCoShortfallHistory.map((/** @type {number} */ v, /** @type {number} */ i) => adjust(v, i + 1));
+            strat.peakCoShortfallHistory = deflateRunningPeak(strat.peakCoShortfallHistory, strat.coShortfallHistory);
         }
 
         if (strat.breakdown) {
@@ -1499,9 +1515,10 @@ Engine.calculateSensitivityMatrix = function(V, targetYear = 10) {
     const baseGrowth = V.personal.propertyGrowth !== undefined ? V.personal.propertyGrowth : 3.0;
     const baseRate = V.home.rate !== undefined ? V.home.rate : 4.5;
     
-    // Generate ranges (+/- 2% in 1% steps), clamping mortgage rates at >= 0%
+    // Generate ranges (+/- 2% in 1% steps), shifting by integer steps so baseRate stays in the grid
     const growthRange = [baseGrowth - 2, baseGrowth - 1, baseGrowth, baseGrowth + 1, baseGrowth + 2];
-    const minRate = Math.max(0, baseRate - 2);
+    const shift = Math.ceil(Math.max(0, 2 - baseRate));
+    const minRate = baseRate - 2 + shift;
     const rateRange = [minRate + 4, minRate + 3, minRate + 2, minRate + 1, minRate];
     
     const isGross = !!(V.settings && V.settings.valuationMode === 'gross');
@@ -1529,7 +1546,7 @@ Engine.calculateSensitivityMatrix = function(V, targetYear = 10) {
             row.push({
                 val: diff,
                 winner: diff > 0 ? 'Buy' : 'Rent',
-                isCenter: (g === baseGrowth && r === baseRate)
+                isCenter: (Math.abs(g - baseGrowth) < 1e-9 && Math.abs(r - baseRate) < 1e-9)
             });
         }
         matrix.push(row);

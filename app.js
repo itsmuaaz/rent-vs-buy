@@ -67,9 +67,10 @@ function calculatorLogic() {
         .replace(/'/g, '&#39;');
 
     const toFiniteNum = (val, fallback, min = -Infinity, max = Infinity) => {
-        if (val === undefined || val === null || val === '') return fallback;
+        const safeFallback = Math.min(max, Math.max(min, fallback));
+        if (val === undefined || val === null || val === '') return safeFallback;
         const n = Number(val);
-        if (!Number.isFinite(n)) return fallback;
+        if (!Number.isFinite(n)) return safeFallback;
         return Math.min(max, Math.max(min, n));
     };
 
@@ -166,9 +167,15 @@ function calculatorLogic() {
             return this.shareStatus === 'copied';
         },
 
+        formatCurrency(val) {
+            const rounded = Math.round(Number(val) || 0) || 0;
+            if (rounded < 0) return `-£${Math.abs(rounded).toLocaleString()}`;
+            return `£${rounded.toLocaleString()}`;
+        },
+
         formatCurrencyK(val) {
             const num = Number(val) || 0;
-            const roundedK = Math.round(num / 1000);
+            const roundedK = Math.round(num / 1000) || 0;
             if (roundedK < 0) return `-£${Math.abs(roundedK).toLocaleString()}k`;
             return `£${roundedK.toLocaleString()}k`;
         },
@@ -325,7 +332,7 @@ function calculatorLogic() {
         },
 
         init() {
-            console.log('App v2026.3.0 Loaded - UK 2026/27 & 2027/28 Tax Rules Active');
+            console.log('App v2026.3.1 Loaded - UK 2026/27 & 2027/28 Tax Rules Active');
             // Priority 1: Load from URL (Share Link)
             const params = new URLSearchParams(window.location.search);
             if (params.has('data')) {
@@ -336,6 +343,7 @@ function calculatorLogic() {
                     // Backward Compatibility: Old links just stored 'i' directly
                     if (parsed && typeof parsed === 'object' && parsed.personal) {
                         this.i = mergeWithDefaults(parsed);
+                        this.valuationMode = this.i.settings.valuationMode;
                     } 
                     // New Format: Includes view state
                     else if (parsed && typeof parsed === 'object' && parsed.i) {
@@ -343,7 +351,7 @@ function calculatorLogic() {
                         if (parsed.view && typeof parsed.view === 'object') {
                             const rawSim = toFiniteNum(parsed.view.simYears, this.simYears, 1, 40);
                             this.simYears = Math.round(rawSim);
-                            const rawInsp = toFiniteNum(parsed.view.inspectorYear, this.inspectorYear, 1, this.simYears);
+                            const rawInsp = toFiniteNum(parsed.view.inspectorYear, Math.min(this.inspectorYear, this.simYears), 1, this.simYears);
                             this.inspectorYear = Math.round(rawInsp);
                             this.valuationMode = toEnum(parsed.view.valuationMode, ALLOWED_VALUATION_MODES, this.valuationMode);
                         }
@@ -474,11 +482,23 @@ function calculatorLogic() {
             }
 
             // 4. Calculate Diff
-            const diff = winner.val - (runnerUp ? runnerUp.val : 0);
+            if (!runnerUp) {
+                return {
+                    winnerName: winner.name,
+                    diffValue: this.formatCurrencyK(winner.val),
+                    diffPrefix: '',
+                    diffLabel: `Year ${this.inspectorYear} net worth`,
+                    colorClass: winner.color,
+                    icon: winner.icon
+                };
+            }
+            const diff = winner.val - runnerUp.val;
             
             return {
                 winnerName: winner.name,
-                diffValue: `£${Math.round(diff/1000)}k`,
+                diffValue: this.formatCurrencyK(diff),
+                diffPrefix: '+',
+                diffLabel: 'wealthier',
                 colorClass: winner.color,
                 icon: winner.icon
             };
@@ -508,6 +528,7 @@ function calculatorLogic() {
         get errors() {
             const errs = [];
             const P = this.i.personal;
+            const taxYear = this.i.settings.taxYear || '2026/27';
             if (P.isaBalance > P.liquidAssets) {
                 errs.push('ISA balance exceeds Total Liquid Assets');
             }
@@ -515,7 +536,7 @@ function calculatorLogic() {
             let homeUpfront = 0;
             if (this.i.home.active) {
                 const H = this.i.home;
-                const stamp = Engine.calculateStampDuty(H.price, 'personal', P.isFTB);
+                const stamp = Engine.calculateStampDuty(H.price, 'personal', P.isFTB, taxYear);
                 homeUpfront = (H.price * H.depositPct / 100) + stamp + H.buyingCost + H.renoCost;
                 if (homeUpfront > P.liquidAssets) {
                     errs.push(`Insufficient funds for Home (Need £${Math.round(homeUpfront / 1000)}k)`);
@@ -525,7 +546,7 @@ function calculatorLogic() {
             if (this.i.btl.active && (this.i.btl.wrappers.company || this.i.btl.wrappers.personal)) {
                 const B = this.i.btl;
                 const stampType = B.wrappers.company ? 'company' : 'additional';
-                const btlStamp = Engine.calculateStampDuty(B.price, stampType, false);
+                const btlStamp = Engine.calculateStampDuty(B.price, stampType, false, taxYear);
                 const btlUpfront = (B.price * B.depositPct / 100) + btlStamp + (B.buyingCost ?? 2000);
                 if (btlUpfront > P.liquidAssets) {
                     errs.push(`Insufficient funds for BTL (Need £${Math.round(btlUpfront / 1000)}k)`);
@@ -554,18 +575,18 @@ function calculatorLogic() {
                 const shortfall = s.shortfallHistory[idx] || 0;
                 const peakShortfall = Array.isArray(s.peakShortfallHistory) ? (s.peakShortfallHistory[idx] || 0) : shortfall;
                 const firstYr = s.firstShortfallYear || this.simYears;
-                if (shortfall > 0) {
+                if (shortfall >= 1) {
                     warnings.push(`${name} runs out of monthly budget in Year ${firstYr} (${this.formatShortfall(shortfall)} unfunded by Year ${this.simYears}).`);
-                } else if (peakShortfall > 0) {
+                } else if (peakShortfall >= 1) {
                     warnings.push(`${name} ran out of monthly budget in Year ${firstYr} (peaked at ${this.formatShortfall(peakShortfall)}, later repaid by Year ${this.simYears}).`);
                 }
 
                 const coShortfall = Array.isArray(s.coShortfallHistory) ? (s.coShortfallHistory[idx] || 0) : 0;
                 const peakCoShortfall = Array.isArray(s.peakCoShortfallHistory) ? (s.peakCoShortfallHistory[idx] || 0) : coShortfall;
                 const firstCoYr = s.firstCoShortfallYear || this.simYears;
-                if (coShortfall > 0) {
+                if (coShortfall >= 1) {
                     warnings.push(`${name} company cashflow turns negative in Year ${firstCoYr} (${this.formatShortfall(coShortfall)} company deficit by Year ${this.simYears} — requires director cash injection).`);
-                } else if (peakCoShortfall > 0) {
+                } else if (peakCoShortfall >= 1) {
                     warnings.push(`${name} company cashflow dipped negative in Year ${firstCoYr} (peaked at ${this.formatShortfall(peakCoShortfall)}, later covered by Year ${this.simYears}).`);
                 }
             });
@@ -577,7 +598,8 @@ function calculatorLogic() {
             if (!this.i.home.active) return def;
 
             const H = this.i.home; const P = this.i.personal;
-            const stamp = Engine.calculateStampDuty(H.price, 'personal', P.isFTB);
+            const taxYear = this.i.settings.taxYear || '2026/27';
+            const stamp = Engine.calculateStampDuty(H.price, 'personal', P.isFTB, taxYear);
             const deposit = H.price * (H.depositPct / 100);
             const upfront = deposit + stamp + H.buyingCost + H.renoCost;
             const debt = H.price - deposit;
@@ -590,7 +612,9 @@ function calculatorLogic() {
             if (!this.i.btl.active) return def;
 
             const B = this.i.btl;
-            const stamp = Engine.calculateStampDuty(B.price, 'company', false);
+            const taxYear = this.i.settings.taxYear || '2026/27';
+            const stampType = B.wrappers.company ? 'company' : 'additional';
+            const stamp = Engine.calculateStampDuty(B.price, stampType, false, taxYear);
             const deposit = B.price * (B.depositPct / 100);
             const upfront = deposit + stamp + (B.buyingCost ?? 2000);
             const debt = B.price - deposit;
@@ -604,7 +628,7 @@ function calculatorLogic() {
             }
 
             const rent = (B.price * (B.rentYield/100)) / 12;
-            return { stamp, upfront, mortgage, rent };
+            return { stamp, upfront, mortgage, rent, debt };
         },
 
         getNW(s, idx) {
@@ -614,13 +638,11 @@ function calculatorLogic() {
         },
 
         get breakEven() {
-            if (!this.results || !this.i.home.active) return null;
+            if (!this.results || !this.i.home.active || !this.results.possibleB) return null;
             const r = this.results;
-            const rentNW = r.stratA.netWorthLiquid;
-            const buyNW = r.stratB.netWorthLiquid;
             
             for (let i = 0; i < this.simYears; i++) {
-                if (buyNW[i] > rentNW[i]) return i + 1;
+                if (this.getNW(r.stratB, i) > this.getNW(r.stratA, i)) return i + 1;
             }
             return null;
         },
@@ -629,6 +651,7 @@ function calculatorLogic() {
             if (!this.results) return [];
             const P = this.i.personal;
             const H = this.i.home;
+            const taxYear = this.i.settings.taxYear || '2026/27';
             const totalBudget = P.monthlySavings + P.rent.current;
             
             const flows = [];
@@ -638,16 +661,30 @@ function calculatorLogic() {
             flows.push({ n: 'Rent', cost: rentCost, save: Math.max(0, totalBudget - rentCost), type: 'Rent' });
 
             if (this.i.home.active && this.results.possibleB) {
-                // Buy Home
-                const buyMaint = (H.price * H.repairRate / 100 / 12) + (H.serviceCharge / 12);
-                const buyMortgage = this.homeStats.mortgage;
-                const buyCost = buyMortgage + buyMaint;
+                // Buy Home (matching engine.js postWorkValue & overpayment)
+                const homeVal = H.renoCost > 0 ? (H.postWorkValue || H.price + H.renoCost) : H.price;
+                const buyMaint = (homeVal * H.repairRate / 100 / 12) + (H.serviceCharge / 12);
+                const buyStep = Engine.calculateMortgageStep(
+                    this.homeStats.debt,
+                    H.rate,
+                    this.homeStats.mortgage,
+                    Math.max(0, Number(H.overpayment) || 0)
+                );
+                const buyCost = buyStep.totalPaid + buyMaint;
                 flows.push({ n: 'Buy Home', cost: buyCost, save: Math.max(0, totalBudget - buyCost), type: 'Buy' });
 
-                // Buy + Lodger
+                // Buy + Lodger (matching engine.js Rent-a-Room limit, propertyIncome tax, and duration)
                 if (H.lodger.active) {
-                    const lIncome = H.lodger.income;
-                    const lCost = buyCost - lIncome;
+                    let netLodger = 0;
+                    if ((Number(H.lodger.years) || 0) >= 1) {
+                        const l = Number(H.lodger.income) || 0;
+                        const cfg = Engine.getTaxConfig(taxYear);
+                        const rates = Engine.getTaxRates(P.taxBand, taxYear);
+                        const taxable = l * 12 > cfg.rentARoomLimit ? (l - cfg.rentARoomLimit / 12) : 0;
+                        const tax = Math.max(0, taxable * rates.propertyIncome);
+                        netLodger = l - tax;
+                    }
+                    const lCost = buyCost - netLodger;
                     flows.push({ n: 'Buy + Lodger', cost: lCost, save: Math.max(0, totalBudget - lCost), type: 'Buy' });
                 }
             }
@@ -679,8 +716,8 @@ function calculatorLogic() {
                 baseline = strats.find(s => s.type === 'Rent'); 
             }
 
-            const fmt = (v) => `<strong>£${Math.round(v).toLocaleString()}</strong>`;
-            const fmtK = (v) => `<strong>£${Math.round(v/1000)}k</strong>`;
+            const fmt = (v) => `<strong>${this.formatCurrency(v)}</strong>`;
+            const fmtK = (v) => `<strong>${this.formatCurrencyK(v)}</strong>`;
 
             // --- Cash Flow Table Generation ---
             let cashFlowTable = '';
@@ -698,14 +735,14 @@ function calculatorLogic() {
                             ${flows.map(row => `
                                 <tr>
                                     <td class="px-3 py-2 font-medium text-gray-700">${row.n}</td>
-                                    <td class="px-3 py-2 text-gray-600">£${Math.round(row.cost).toLocaleString()}</td>
-                                    <td class="px-3 py-2 text-right font-bold text-green-700">£${Math.round(row.save).toLocaleString()}</td>
+                                    <td class="px-3 py-2 text-gray-600">${this.formatCurrency(row.cost)}</td>
+                                    <td class="px-3 py-2 text-right font-bold text-green-700">${this.formatCurrency(row.save)}</td>
                                 </tr>
                             `).join('')}
                         </tbody>
                     </table>
                     <div class="bg-gray-50 px-3 py-2 text-[10px] text-gray-400 space-y-1">
-                        <p><strong>* Year 1 Snapshot:</strong> Surplus = Total Budget (£${totalBudget.toLocaleString()}) - Housing Cost. This surplus is automatically invested in the stock market.</p>
+                        <p><strong>* Year 1 Snapshot:</strong> Surplus = Total Budget (${this.formatCurrency(totalBudget)}) - Housing Cost. This surplus is automatically invested in the stock market.</p>
                         <p><strong>Note:</strong> Rent and maintenance costs increase with inflation over time, while mortgage payments remain fixed. This causes the homeowner's cash flow to typically improve relative to renting as the simulation progresses.</p>
                     </div>
                 </div>`;
@@ -778,8 +815,9 @@ function calculatorLogic() {
             strats.sort((a,b) => b.val - a.val);
             const winner = strats[0];
             
-            if (!strats.some(s => s.type === 'Buy' && s.val > -Infinity) && this.i.home.active) return `<h2 class="text-2xl font-bold">Renting is the only option</h2><p class="opacity-90">Insufficient liquid assets for purchase.</p>`;
+            if (!strats.some(s => s.type === 'Buy' && s.val > -Infinity) && (this.i.home.active || this.i.btl.active)) return `<h2 class="text-2xl font-bold">Renting is the only option</h2><p class="opacity-90">Insufficient liquid assets for purchase.</p>`;
             
+            const affordableStrats = strats.filter(s => s.val > -Infinity);
             const rentVal = this.getNW(r.stratA, idx);
             let title, desc, subtext, badge = '';
             const be = this.breakEven;
@@ -794,18 +832,24 @@ function calculatorLogic() {
             let realityCheck = '';
 
             if (winner.type === 'Rent') {
-                const runnerUp = strats[1];
-                const diff = winner.val - (runnerUp ? runnerUp.val : 0);
-                title = `Renting is the Wealthier Choice 🏖️ ${badge}`;
-                desc = `At Year ${dispYear}, projected to be <strong>£${Math.round(diff/1000)}k wealthier</strong> than ${runnerUp ? runnerUp.name : 'buying'}.`;
-                subtext = `You avoided mortgage interest and buying costs. Investing the surplus returns more.`;
+                const runnerUp = affordableStrats[1] || null;
+                if (!runnerUp) {
+                    title = `Rent & Invest Projection 🏖️`;
+                    desc = `At Year ${dispYear}, projected net worth is <strong>${this.formatCurrencyK(winner.val)}</strong>.`;
+                    subtext = `Enable Main Home or Buy-to-Let in the sidebar to compare against property strategies.`;
+                } else {
+                    const diff = winner.val - runnerUp.val;
+                    title = `Renting is the Wealthier Choice 🏖️ ${badge}`;
+                    desc = `At Year ${dispYear}, projected to be <strong>${this.formatCurrencyK(diff)} wealthier</strong> than ${runnerUp.name}.`;
+                    subtext = `You avoided mortgage interest and buying costs. Investing the surplus returns more.`;
+                }
 
                 // Reality Check Logic
                 const flows = this.getYear1CashFlows();
                 const rentFlow = flows.find(f => f.type === 'Rent');
                 if (rentFlow && rentFlow.save > 500) {
                     realityCheck = `<div class="mt-4 p-3 bg-orange-100 border-l-4 border-orange-500 text-orange-800 text-sm">
-                        <strong>⚠️ Reality Check:</strong> This result assumes you rigidly invest your <strong>£${Math.round(rentFlow.save).toLocaleString()}</strong> monthly surplus. 
+                        <strong>⚠️ Reality Check:</strong> This result assumes you rigidly invest your <strong>${this.formatCurrency(rentFlow.save)}</strong> monthly surplus. 
                         If you spend this cash instead, Buying is likely the better choice.
                     </div>`;
                 }
@@ -814,7 +858,7 @@ function calculatorLogic() {
                 const diff = winner.val - rentVal;
                 const safePropGrowth = Number(this.i.personal.propertyGrowth) || 0;
                 title = `${winner.name} Wins 🏡 ${badge}`;
-                desc = `At Year ${dispYear}, projected to make you <strong>£${Math.round(diff/1000)}k wealthier</strong> than Renting.`;
+                desc = `At Year ${dispYear}, projected to make you <strong>${this.formatCurrencyK(diff)} wealthier</strong> than Renting.`;
                 subtext = `Although you paid interest, the property equity growth and leverage outweighed it. (Assumes ${safePropGrowth}% growth)`;
             }
             return `<div class="flex flex-col gap-2">
@@ -884,7 +928,7 @@ function calculatorLogic() {
                     let style = "text-gray-600";
                     if (val === stats.max) style = "font-bold text-green-700 bg-green-50 rounded-lg";
                     else if (val === stats.min && stats.count > 1) style = "text-red-600 bg-red-50 rounded-lg";
-                    return { val: `£${Math.round(val/1000).toLocaleString()}k`, style };
+                    return { val: this.formatCurrencyK(val), style };
                 });
                 return { name: str.name, cells };
             });
@@ -980,7 +1024,7 @@ function calculatorLogic() {
                     options: { 
                         responsive: true, maintainAspectRatio: false, 
                         interaction: { mode: 'index', intersect: false }, 
-                        scales: { y: { ticks: { callback: v => '£' + (v/1000).toFixed(0) + 'k' } } },
+                        scales: { y: { ticks: { callback: v => this.formatCurrencyK(v) } } },
                         plugins: { verticalLine: { year: this.inspectorYear } }
                     }
                 });
@@ -1021,7 +1065,7 @@ function calculatorLogic() {
                         maintainAspectRatio: false, 
                         scales: { 
                             x: { stacked: true }, 
-                            y: { stacked: true, ticks: { callback: v => '£' + (v/1000).toFixed(0) + 'k' } } 
+                            y: { stacked: true, ticks: { callback: v => this.formatCurrencyK(v) } } 
                         },
                         interaction: { mode: 'index', intersect: false }
                     }
@@ -1053,7 +1097,7 @@ document.addEventListener('alpine:init', () => {
         el.addEventListener('input', (e) => {
             const raw = e.target.value.replace(/,/g, '');
             const num = raw === '' ? 0 : parseFloat(raw);
-            if (!isNaN(num)) {
+            if (Number.isFinite(num) && num >= 0) {
                  // Safe assignment for simple paths
                  evaluate(`${expression} = ${num}`);
             }

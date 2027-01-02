@@ -15,8 +15,17 @@ const escapeHtml = (val) => String(val ?? '')
     .replace(/'/g, '&#39;');
 
 const fmt = {
-    money: (v) => `£${(Number(v) || 0).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits:0})}`,
-    moneyPrecise: (v) => `£${(Number(v) || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits:2})}`,
+    money: (v) => {
+        const num = Math.round(Number(v) || 0) || 0;
+        const abs = Math.abs(num).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0});
+        return num < 0 ? `-£${abs}` : `£${abs}`;
+    },
+    moneyPrecise: (v) => {
+        const raw = Number(v) || 0;
+        const rounded = Math.round(raw * 100) / 100 || 0;
+        const abs = Math.abs(rounded).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        return rounded < 0 ? `-£${abs}` : `£${abs}`;
+    },
     pct: (v) => `${(Number(v) || 0).toFixed(2)}%`,
     bold: (t) => `<span class="font-bold text-slate-900">${escapeHtml(t)}</span>`,
     code: (t) => `<code class="bg-gray-100 px-1 py-0.5 rounded text-indigo-700 text-xs font-mono border border-gray-200">${escapeHtml(t)}</code>`
@@ -84,29 +93,39 @@ AuditLogic.dictionary = [
             const H = state.home;
             if (!H.active) return "Home Buying is disabled in your current settings.";
             
+            const eng = getEngine();
             const debt = H.price * (1 - H.depositPct/100);
-            const monthlyRate = H.rate / 100 / 12;
-            const interest = debt * monthlyRate;
+            const homeVal = H.renoCost > 0 ? (H.postWorkValue || H.price + H.renoCost) : H.price;
             
-            // Calculate repayment via Engine (handles 0% interest safely)
-            const mortgagePayment = getEngine().calculateMortgage(debt, H.rate, H.term);
-            const principal = mortgagePayment - interest;
+            // Calculate repayment via Engine (handles 0% interest and overpayments safely)
+            const scheduledPayment = eng.calculateMortgage(debt, H.rate, H.term);
+            const step = eng.calculateMortgageStep(debt, H.rate, scheduledPayment, Math.max(0, Number(H.overpayment) || 0));
+            const interest = step.interest;
+            const principal = step.principal;
+            const totalMortgagePaid = step.totalPaid;
             
-            const maint = (H.price * H.repairRate/100 / 12) + (H.serviceCharge / 12);
-            const totalCost = mortgagePayment + maint;
+            const maint = (homeVal * H.repairRate/100 / 12) + (H.serviceCharge / 12);
+            const totalCost = totalMortgagePaid + maint;
             
             const P = state.personal;
             const totalBudget = P.rent.current + P.monthlySavings;
             const surplus = totalBudget - totalCost;
+            const overpayRow = step.extra > 0
+                ? `<div class="text-indigo-600 pl-2">↳ Overpayment (Extra Equity):</div><div class="text-indigo-600">+${fmt.moneyPrecise(step.extra)}</div>`
+                : '';
+            const cashFlowOverpay = step.extra > 0
+                ? `<li>Less Overpayment: -${fmt.money(step.extra)}</li>`
+                : '';
 
             return (
                 `<div class="space-y-4">
                     <div>
                         <div class="text-xs font-bold text-slate-500 uppercase">Month 1 Mortgage Breakdown</div>
                         <div class="grid grid-cols-2 gap-2 text-sm mt-1">
-                            <div>Total Payment:</div><div class="font-bold">${fmt.moneyPrecise(mortgagePayment)}</div>
+                            <div>Total Payment:</div><div class="font-bold">${fmt.moneyPrecise(totalMortgagePaid)}</div>
                             <div class="text-red-600 pl-2">↳ Interest (Cost):</div><div class="text-red-600">-${fmt.moneyPrecise(interest)}</div>
                             <div class="text-green-600 pl-2">↳ Principal (Equity):</div><div class="text-green-600">+${fmt.moneyPrecise(principal)}</div>
+                            ${overpayRow}
                         </div>
                         <div class="mt-2 text-xs bg-green-50 text-green-800 p-2 rounded">
                             Only the <strong>Principal</strong> increases your Net Worth. The Interest is "Dead Money" (like Rent).
@@ -117,7 +136,8 @@ AuditLogic.dictionary = [
                         <div class="text-xs font-bold text-slate-500 uppercase">Month 1 Cash Flow</div>
                         <ul class="mt-1 space-y-1 text-sm">
                             <li>Total Budget: ${fmt.money(totalBudget)}</li>
-                            <li>Less Mortgage: -${fmt.money(mortgagePayment)}</li>
+                            <li>Less Mortgage: -${fmt.money(totalMortgagePaid - step.extra)}</li>
+                            ${cashFlowOverpay}
                             <li>Less Maintenance/Fees: -${fmt.money(maint)}</li>
                             <li class="pt-1 border-t border-gray-200 font-bold ${surplus >= 0 ? 'text-green-700' : 'text-red-600'}">
                                 = Surplus to Invest: ${fmt.money(surplus)}
@@ -138,6 +158,9 @@ AuditLogic.dictionary = [
         explain: (state) => {
             const B = state.btl;
             if (!B.active) return "Buy-to-Let is disabled in your current settings.";
+            if (!B.wrappers || (!B.wrappers.company && !B.wrappers.personal)) {
+                return "No Buy-to-Let ownership wrapper is selected in your current settings.";
+            }
             
             const P = state.personal;
             const eng = getEngine();
@@ -146,21 +169,20 @@ AuditLogic.dictionary = [
             const rates = eng.getTaxRates(P.taxBand, taxYear);
             
             // Logic Branching: Company vs Personal
-            // We explain the one that is active (or prefer Company if both active for brevity, or list both?)
-            // Let's assume we audit the "Active" one. If both active, show Company (Strat D) as it's often the comparison point.
-            // Or better: Show a tab? No, keep it simple. Show "Limited Company" if selected, else "Personal".
-            
-            const isCompany = B.wrappers.company;
+            // If both wrappers are active, show Company (Strat D) as the comparison point.
+            const isCompany = Boolean(B.wrappers.company);
             const mode = isCompany ? 'Limited Company' : 'Personal Name';
             const rate = isCompany ? B.rateCompany : B.ratePersonal;
             
             const debt = B.price * (1 - B.depositPct/100);
             const monthlyRate = rate / 100 / 12;
             
-            // Mortgage Calculation (Interest Only support; handles 0% interest safely via Engine)
+            // Mortgage Calculation (Interest Only support; handles 0% interest and overpayments safely via Engine)
             const isInterestOnly = B.mortgageType === 'interestOnly';
-            const interest = debt * monthlyRate;
-            const mortgagePayment = isInterestOnly ? interest : eng.calculateMortgage(debt, rate, B.term);
+            const scheduledPayment = isInterestOnly ? debt * monthlyRate : eng.calculateMortgage(debt, rate, B.term);
+            const step = eng.calculateMortgageStep(debt, rate, scheduledPayment, Math.max(0, Number(B.overpayment) || 0));
+            const interest = step.interest;
+            const mortgagePayment = step.totalPaid;
             
             const rentIncome = (B.price * B.rentYield/100) / 12;
             const maint = (B.price * B.repairRate/100 / 12) + (B.serviceCharge / 12);
@@ -203,6 +225,7 @@ AuditLogic.dictionary = [
             }
             
             const cashFlow = rentIncome - mortgagePayment - maint - tax;
+            const overpayNote = step.extra > 0 ? `, +${fmt.moneyPrecise(step.extra)} Overpay` : '';
 
             return (
                 `<div class="space-y-4">
@@ -215,7 +238,7 @@ AuditLogic.dictionary = [
                         <div class="text-xs font-bold text-slate-500 uppercase">Month 1 P&L</div>
                         <ul class="mt-1 space-y-1 text-sm">
                             <li class="font-bold text-green-700">Gross Rent: +${fmt.moneyPrecise(rentIncome)}</li>
-                            <li>Mortgage: -${fmt.moneyPrecise(mortgagePayment)} <span class="text-xs text-gray-400">(${isInterestOnly ? 'Int Only' : 'Inc. Capital'})</span></li>
+                            <li>Mortgage: -${fmt.moneyPrecise(mortgagePayment)} <span class="text-xs text-gray-400">(${isInterestOnly ? 'Int Only' : 'Inc. Capital'}${overpayNote})</span></li>
                             <li>Maintenance: -${fmt.moneyPrecise(maint)}</li>
                             <li>Tax: <span class="text-red-600">-${fmt.moneyPrecise(tax)}</span></li>
                             <li class="pt-1 border-t border-gray-200 font-bold ${cashFlow >= 0 ? 'text-blue-700' : 'text-red-600'}">

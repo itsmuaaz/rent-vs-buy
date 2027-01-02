@@ -25,8 +25,67 @@ function calculatorLogic() {
     // --- Closure State (Non-Reactive) ---
     // Storing charts here prevents Alpine from Proxying them, 
     // avoiding "Maximum call stack size exceeded" errors.
+    // Non-reactive cache for computed snapshot simulation
     let nwChart = null;
     let dmChart = null;
+    let snapshotCache = null;
+    let snapshotCacheInfl = null;
+    let snapshotCacheInflRate = null;
+    let wizardOpenerEl = null;
+
+    const SNAPSHOT_STORAGE_KEY = 'rentVsBuySnapshot_v1';
+    const SCOUT_DISMISSED_KEY = 'rentVsBuyScoutDismissed_v1';
+
+    const STRATEGY_COLORS = {
+        A: '#94a3b8', // Rent
+        B: '#3b82f6', // Buy Home
+        C: '#10b981', // Buy Home + Lodger
+        D: '#8b5cf6', // BTL (Ltd Co)
+        E: '#f97316', // BTL (Personal)
+        F: '#eab308'  // Home + BTL
+    };
+
+    const STRATEGY_BAR_CLASSES = {
+        A: 'bg-slate-700',
+        B: 'bg-blue-600',
+        C: 'bg-emerald-600',
+        D: 'bg-violet-600',
+        E: 'bg-orange-600',
+        F: 'bg-amber-600'
+    };
+
+    const STRATEGY_NAMES = {
+        A: 'Rent',
+        B: 'Buy Home',
+        C: 'Buy Home + Lodger',
+        D: 'BTL (Ltd Co)',
+        E: 'BTL (Personal)',
+        F: 'Home + BTL'
+    };
+
+    const safeStorageGet = (key) => {
+        try {
+            return (typeof localStorage !== 'undefined' && localStorage.getItem) ? localStorage.getItem(key) : null;
+        } catch {
+            return null;
+        }
+    };
+
+    const safeStorageSet = (key, val) => {
+        try {
+            if (typeof localStorage !== 'undefined' && localStorage.setItem) localStorage.setItem(key, val);
+        } catch {
+            // Ignore storage quota or privacy-mode errors
+        }
+    };
+
+    const safeStorageRemove = (key) => {
+        try {
+            if (typeof localStorage !== 'undefined' && localStorage.removeItem) localStorage.removeItem(key);
+        } catch {
+            // Ignore storage errors
+        }
+    };
 
     const getDefaults = () => ({
         personal: {
@@ -58,6 +117,7 @@ function calculatorLogic() {
     const ALLOWED_TAX_YEARS = ['2026/27', '2027/28'];
     const ALLOWED_MORTGAGE_TYPES = ['interestOnly', 'repayment'];
     const ALLOWED_VALUATION_MODES = ['liquid', 'gross'];
+    const ALLOWED_STRATEGY_CODES = ['A', 'B', 'C', 'D', 'E', 'F'];
 
     const escapeHtml = (val) => String(val ?? '')
         .replace(/&/g, '&amp;')
@@ -153,15 +213,77 @@ function calculatorLogic() {
         };
     };
 
+    const sanitizeSnapshot = (raw) => {
+        if (!raw || typeof raw !== 'object' || !raw.i || typeof raw.i !== 'object') return null;
+        const cleanLabel = String(raw.label ?? '').replace(/[<>]/g, '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Baseline';
+        const cleanView = (raw.view && typeof raw.view === 'object') ? raw.view : {};
+        const simYears = Math.round(toFiniteNum(cleanView.simYears, 10, 1, 40));
+        const valuationMode = toEnum(cleanView.valuationMode, ALLOWED_VALUATION_MODES, 'liquid');
+        const strategyCode = toEnum(raw.strategyCode, ALLOWED_STRATEGY_CODES, 'A');
+        const savedAt = typeof raw.savedAt === 'string' ? raw.savedAt.slice(0, 40) : '';
+        return {
+            label: cleanLabel,
+            savedAt,
+            strategyCode,
+            strategyName: STRATEGY_NAMES[strategyCode] || 'Rent',
+            i: mergeWithDefaults(raw.i),
+            view: { simYears, valuationMode }
+        };
+    };
+
+    const createWizardState = (src) => {
+        const isUkAvg = src.personal.stockGrowth === 7
+            && src.personal.propertyGrowth === 3
+            && src.personal.rent.inflation === 3
+            && src.personal.budgetGrowth === 3;
+        return {
+            rentCurrent: src.personal.rent.current,
+            liquidAssets: src.personal.liquidAssets,
+            isaBalance: src.personal.isaBalance,
+            monthlySavings: src.personal.monthlySavings,
+            buyHome: Boolean(src.home.active),
+            homePrice: src.home.price,
+            homeDepositPct: src.home.depositPct,
+            isFTB: Boolean(src.personal.isFTB),
+            hasLodger: Boolean(src.home.lodger.active),
+            lodgerIncome: src.home.lodger.income || 625,
+            btlInterest: src.btl.active ? 'yes' : 'no',
+            btlWrapper: (src.btl.wrappers.company && src.btl.wrappers.personal)
+                ? 'both'
+                : (src.btl.wrappers.company ? 'company' : 'personal'),
+            btlPrice: src.btl.price,
+            btlDepositPct: src.btl.depositPct,
+            marketMode: isUkAvg ? 'averages' : 'custom',
+            stockGrowth: src.personal.stockGrowth,
+            propertyGrowth: src.personal.propertyGrowth,
+            rentInflation: src.personal.rent.inflation,
+            budgetGrowth: src.personal.budgetGrowth,
+            taxBand: src.personal.taxBand,
+            taxYear: src.settings.taxYear
+        };
+    };
+
     return {
         // View State
         simYears: 10,
         inspectorYear: 10,
         valuationMode: 'liquid',
+        mobileTab: 'results', // 'results' | 'inputs'
         shareStatus: '', // '', 'copied', 'url-updated'
         shareStatusTimer: null,
         lockedBudget: true,
         ignoreWatch: false,
+
+        // Strategy Scout Onboarding Wizard (Opt-in, Non-blocking)
+        wizardOpen: false,
+        wizardStep: 1,
+        showScoutBanner: false,
+        wizard: createWizardState(getDefaults()),
+
+        // Scenario Snapshots (A/B Comparison Overlay)
+        snapshot: null,
+        snapshotLabelInput: '',
+        snapshotSaveOpen: false,
 
         get copied() {
             return this.shareStatus === 'copied';
@@ -332,10 +454,11 @@ function calculatorLogic() {
         },
 
         init() {
-            console.log('App v2026.3.1 Loaded - UK 2026/27 & 2027/28 Tax Rules Active');
+            console.log('App v2026.4.0 Loaded - UK 2026/27 & 2027/28 Tax Rules Active');
             // Priority 1: Load from URL (Share Link)
             const params = new URLSearchParams(window.location.search);
-            if (params.has('data')) {
+            const hasUrlData = params.has('data');
+            if (hasUrlData) {
                 try {
                     const json = decodeBase64Utf8(params.get('data'));
                     const parsed = JSON.parse(json);
@@ -359,10 +482,33 @@ function calculatorLogic() {
                 } catch(e) { console.error("URL Load Error", e); }
             } 
             // Priority 2: Load from LocalStorage
-            else {
-                const saved = localStorage.getItem('rentVsBuyData_v3');
+            let hasSavedData = false;
+            if (!hasUrlData) {
+                const saved = safeStorageGet('rentVsBuyData_v3');
+                hasSavedData = Boolean(saved);
                 if (saved) { try { const parsed = JSON.parse(saved); if(parsed && parsed.personal) this.i = mergeWithDefaults(parsed); } catch(e){} }
             }
+
+            // Load persisted Scenario Snapshot (strictly sanitized)
+            const savedSnap = safeStorageGet(SNAPSHOT_STORAGE_KEY);
+            if (savedSnap) {
+                try {
+                    const parsedSnap = sanitizeSnapshot(JSON.parse(savedSnap));
+                    if (parsedSnap) {
+                        this.snapshot = parsedSnap;
+                        this.computeSnapshotCache();
+                    }
+                } catch {
+                    this.snapshot = null;
+                    snapshotCache = null;
+                    snapshotCacheInfl = null;
+                    snapshotCacheInflRate = null;
+                }
+            }
+
+            // Show non-blocking Strategy Scout CTA banner only for fresh visits without share links
+            const scoutDismissed = safeStorageGet(SCOUT_DISMISSED_KEY) === '1';
+            this.showScoutBanner = !hasUrlData && !scoutDismissed && !hasSavedData;
             
             this.lockedTotal = this.i.personal.rent.current + this.i.personal.monthlySavings;
 
@@ -372,6 +518,16 @@ function calculatorLogic() {
                     this.save();
                     this.calculateMatrixDebounced();
                 }, { deep: true });
+                this.$watch('i.settings.inflationAdjusted', () => {
+                    if (this.snapshot) this.computeSnapshotCache();
+                    this.updateCharts();
+                });
+                this.$watch('i.personal.rent.inflation', () => {
+                    if (this.snapshot && this.i.settings.inflationAdjusted) {
+                        this.computeSnapshotCache();
+                        this.updateCharts();
+                    }
+                });
                 this.$watch('simYears', (val) => { 
                     this.inspectorYear = val; // Sync inspector to new max year
                     this.updateCharts(); 
@@ -441,13 +597,392 @@ function calculatorLogic() {
             // Keyboard detection for Mobile Sticky Bar
             window.addEventListener('focusin', (e) => {
                 if (['INPUT', 'SELECT'].includes(e.target.tagName)) this.inputFocused = true;
+                const tip = e.target && e.target.closest ? e.target.closest('.has-tooltip') : null;
+                if (tip) tip.removeAttribute('data-dismissed');
             });
-            window.addEventListener('focusout', () => this.inputFocused = false);
+            window.addEventListener('focusout', (e) => {
+                this.inputFocused = false;
+                const tip = e.target && e.target.closest ? e.target.closest('.has-tooltip') : null;
+                if (tip) tip.removeAttribute('data-dismissed');
+            });
+
+            // Touch / click / keyboard support for accessible tooltips (WCAG 1.4.13 dismissible)
+            if (typeof document !== 'undefined' && document.addEventListener) {
+                const closeAllTooltips = () => {
+                    if (!document.querySelectorAll) return;
+                    document.querySelectorAll('.has-tooltip[data-open="true"]').forEach(el => {
+                        el.removeAttribute('data-open');
+                    });
+                };
+                document.addEventListener('click', (e) => {
+                    const tip = e.target && e.target.closest ? e.target.closest('.has-tooltip') : null;
+                    if (!tip) {
+                        closeAllTooltips();
+                        return;
+                    }
+                    // Allow inner checkbox / button toggles to work without forcing the tooltip open
+                    if (e.target.tagName === 'INPUT' || e.target.closest('button') || tip.htmlFor) {
+                        tip.setAttribute('data-dismissed', 'true');
+                        tip.removeAttribute('data-open');
+                        return;
+                    }
+                    const wasOpen = tip.getAttribute('data-open') === 'true';
+                    closeAllTooltips();
+                    tip.removeAttribute('data-dismissed');
+                    if (!wasOpen) tip.setAttribute('data-open', 'true');
+                });
+                document.addEventListener('pointerleave', (e) => {
+                    if (e.target && e.target.matches && e.target.matches('.has-tooltip[data-dismissed="true"]')) {
+                        e.target.removeAttribute('data-dismissed');
+                    }
+                }, true);
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape' && document.querySelectorAll) {
+                        document.querySelectorAll('.has-tooltip').forEach(el => {
+                            if (el.getAttribute('data-open') === 'true' || el.matches(':hover') || el.matches(':focus-within')) {
+                                el.removeAttribute('data-open');
+                                el.setAttribute('data-dismissed', 'true');
+                            }
+                        });
+                    }
+                });
+            }
+        },
+
+        setMobileTab(tab) {
+            this.mobileTab = (tab === 'inputs') ? 'inputs' : 'results';
+            if (this.mobileTab === 'results') {
+                const refresh = () => {
+                    if (nwChart && nwChart.resize) nwChart.resize();
+                    if (dmChart && dmChart.resize) dmChart.resize();
+                    this.updateCharts();
+                };
+                if (this.$nextTick) {
+                    this.$nextTick(refresh);
+                } else {
+                    refresh();
+                }
+            }
         },
         
         scrollToCharts() {
-            const chart = document.getElementById('netWorthChart');
-            if (chart) chart.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            this.setMobileTab('results');
+            const scroll = () => {
+                if (typeof document === 'undefined' || !document.getElementById) return;
+                const chart = document.getElementById('netWorthChart');
+                if (chart) chart.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            };
+            if (this.$nextTick) {
+                this.$nextTick(scroll);
+            } else {
+                scroll();
+            }
+        },
+
+        // --- Strategy Scout Onboarding Wizard ---
+        openWizard() {
+            if (typeof document !== 'undefined') {
+                wizardOpenerEl = document.activeElement || null;
+            }
+            this.wizard = createWizardState(this.i);
+            this.wizardStep = 1;
+            this.wizardOpen = true;
+            const focusFirst = () => {
+                if (typeof document === 'undefined' || !document.getElementById) return;
+                const first = document.getElementById('wiz-rent') || document.getElementById('wizard-close-btn');
+                if (first && first.focus) first.focus();
+            };
+            if (this.$nextTick) {
+                this.$nextTick(focusFirst);
+            } else {
+                focusFirst();
+            }
+        },
+
+        closeWizard() {
+            this.wizardOpen = false;
+            const opener = wizardOpenerEl;
+            wizardOpenerEl = null;
+            if (opener && opener.focus) {
+                const restore = () => { try { opener.focus(); } catch {} };
+                if (this.$nextTick) this.$nextTick(restore);
+                else restore();
+            }
+        },
+
+        trapWizardFocus(event) {
+            if (!this.wizardOpen || !event || event.key !== 'Tab' || typeof document === 'undefined') return;
+            const dialog = document.getElementById ? document.getElementById('wizard-dialog') : null;
+            if (!dialog || !dialog.querySelectorAll) return;
+            const focusables = Array.from(dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+                .filter(el => el.offsetParent !== null);
+            if (focusables.length === 0) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        },
+
+        dismissScoutBanner() {
+            this.showScoutBanner = false;
+            safeStorageSet(SCOUT_DISMISSED_KEY, '1');
+        },
+
+        wizardNext() {
+            if (this.wizardStep < 4) this.wizardStep += 1;
+        },
+
+        wizardBack() {
+            if (this.wizardStep > 1) this.wizardStep -= 1;
+        },
+
+        setWizardMarketMode(mode) {
+            this.wizard.marketMode = (mode === 'custom') ? 'custom' : 'averages';
+            if (this.wizard.marketMode === 'averages') {
+                this.wizard.stockGrowth = 7.0;
+                this.wizard.propertyGrowth = 3.0;
+                this.wizard.rentInflation = 3.0;
+                this.wizard.budgetGrowth = 3.0;
+            }
+        },
+
+        completeWizard() {
+            const w = this.wizard;
+            const next = mergeWithDefaults(JSON.parse(JSON.stringify(this.i)));
+
+            // Step 1: Basics
+            const liquid = toFiniteNum(w.liquidAssets, next.personal.liquidAssets, 0);
+            next.personal.rent.current = toFiniteNum(w.rentCurrent, next.personal.rent.current, 0);
+            next.personal.liquidAssets = liquid;
+            next.personal.isaBalance = Math.min(liquid, toFiniteNum(w.isaBalance, 0, 0));
+            next.personal.monthlySavings = toFiniteNum(w.monthlySavings, next.personal.monthlySavings, 0);
+
+            // Step 2: Primary Residence
+            next.home.active = Boolean(w.buyHome);
+            if (next.home.active) {
+                const newHomePrice = toFiniteNum(w.homePrice, next.home.price, 0);
+                if (newHomePrice !== this.i.home.price) {
+                    next.home.buyingCost = Math.round(newHomePrice * 0.015);
+                    next.home.buyingCostDirty = false;
+                    next.home.postWorkValue = newHomePrice;
+                    next.home.postWorkValueDirty = false;
+                }
+                next.home.price = newHomePrice;
+                next.home.depositPct = toFiniteNum(w.homeDepositPct, next.home.depositPct, 0, 100);
+                next.personal.isFTB = Boolean(w.isFTB);
+                next.home.lodger.active = Boolean(w.hasLodger);
+                if (w.hasLodger) {
+                    next.home.lodger.income = toFiniteNum(w.lodgerIncome, 625, 0);
+                }
+            } else {
+                next.home.lodger.active = false;
+            }
+
+            // Step 3: Buy-to-Let Discovery
+            const btlEnabled = w.btlInterest === 'yes' || w.btlInterest === 'maybe';
+            next.btl.active = btlEnabled;
+            if (btlEnabled) {
+                next.btl.price = toFiniteNum(w.btlPrice, next.btl.price, 0);
+                next.btl.depositPct = toFiniteNum(w.btlDepositPct, next.btl.depositPct, 0, 100);
+                if (w.btlWrapper === 'both') {
+                    next.btl.wrappers = { company: true, personal: true };
+                } else if (w.btlWrapper === 'company') {
+                    next.btl.wrappers = { company: true, personal: false };
+                } else {
+                    next.btl.wrappers = { company: false, personal: true };
+                }
+            }
+
+            // Step 4: Market Assumptions & Tax
+            if (w.marketMode === 'averages') {
+                next.personal.stockGrowth = 7.0;
+                next.personal.propertyGrowth = 3.0;
+                next.personal.rent.inflation = 3.0;
+                next.personal.budgetGrowth = 3.0;
+            } else {
+                next.personal.stockGrowth = toFiniteNum(w.stockGrowth, 7.0, -99, 100);
+                next.personal.propertyGrowth = toFiniteNum(w.propertyGrowth, 3.0, -99, 100);
+                next.personal.rent.inflation = toFiniteNum(w.rentInflation, 3.0, -99, 100);
+                next.personal.budgetGrowth = toFiniteNum(w.budgetGrowth, 3.0, -99, 100);
+            }
+            next.personal.taxBand = toEnum(w.taxBand, ALLOWED_TAX_BANDS, next.personal.taxBand);
+            next.settings.taxYear = toEnum(w.taxYear, ALLOWED_TAX_YEARS, next.settings.taxYear);
+
+            this.applyState(next);
+            this.calculate();
+            this.save();
+            this.calculateMatrixDebounced();
+            this.wizardOpen = false;
+            this.dismissScoutBanner();
+            this.setMobileTab('results');
+        },
+
+        // --- Scenario Snapshots (A/B Comparison Overlay) ---
+        openSnapshotSave() {
+            this.snapshotSaveOpen = true;
+            const focusInput = () => {
+                if (typeof document === 'undefined' || !document.getElementById) return;
+                const el = document.getElementById('input-snapshot-label');
+                if (el && el.focus) el.focus();
+            };
+            if (this.$nextTick) this.$nextTick(focusInput);
+            else focusInput();
+        },
+
+        computeSnapshotCache() {
+            if (!this.snapshot) {
+                snapshotCache = null;
+                snapshotCacheInfl = null;
+                snapshotCacheInflRate = null;
+                return null;
+            }
+            try {
+                const payload = JSON.parse(JSON.stringify(this.snapshot.i));
+                const inflAdj = Boolean(this.i.settings.inflationAdjusted);
+                const inflRate = toFiniteNum(this.i.personal.rent.inflation, 3, -99, 100);
+                // Keep snapshot comparison aligned with current Real Terms toggle & deflator for apples-to-apples today's money
+                payload.settings.valuationMode = this.valuationMode;
+                let res = Engine.simulateStrategies(payload);
+                if (inflAdj) {
+                    res = Engine.adjustForInflation(res, inflRate);
+                }
+                snapshotCache = res;
+                snapshotCacheInfl = inflAdj;
+                snapshotCacheInflRate = inflRate;
+                return res;
+            } catch (e) {
+                console.error('Snapshot Sim Error', e);
+                snapshotCache = null;
+                snapshotCacheInfl = null;
+                snapshotCacheInflRate = null;
+                return null;
+            }
+        },
+
+        getActiveStrategyList(r, idx) {
+            if (!r) return [];
+            const activeCheck = (code) => {
+                if (code === 'A') return true;
+                if (code === 'B') return r.possibleB && this.i.home.active;
+                if (code === 'C') return r.possibleB && this.i.home.active && this.i.home.lodger.active;
+                if (code === 'D') return r.possibleD && this.i.btl.active && this.i.btl.wrappers.company;
+                if (code === 'E') return r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal;
+                if (code === 'F') return r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company;
+                return false;
+            };
+            const map = { A: r.stratA, B: r.stratB, C: r.stratC, D: r.stratD, E: r.stratE, F: r.stratF };
+            return ALLOWED_STRATEGY_CODES
+                .filter(code => activeCheck(code) && map[code])
+                .map(code => ({ code, name: STRATEGY_NAMES[code], strat: map[code], val: this.getNW(map[code], idx) }))
+                .filter(item => Number.isFinite(item.val));
+        },
+
+        saveSnapshot(customLabel) {
+            if (!this.results) this.calculate();
+            const idx = Math.max(0, Math.min(39, (Number(this.inspectorYear) || 1) - 1));
+            const ranked = this.getActiveStrategyList(this.results, idx).sort((a, b) => b.val - a.val);
+            const winnerCode = ranked.length > 0 ? ranked[0].code : 'A';
+            const rawLabel = (customLabel !== undefined ? customLabel : this.snapshotLabelInput);
+            const cleanLabel = String(rawLabel || '').replace(/[<>]/g, '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40) || `Baseline (${this.i.settings.taxYear})`;
+
+            this.snapshot = sanitizeSnapshot({
+                label: cleanLabel,
+                savedAt: new Date().toISOString(),
+                strategyCode: winnerCode,
+                i: JSON.parse(JSON.stringify(this.i)),
+                view: { simYears: this.simYears, valuationMode: this.valuationMode }
+            });
+            this.snapshotLabelInput = '';
+            this.snapshotSaveOpen = false;
+            safeStorageSet(SNAPSHOT_STORAGE_KEY, JSON.stringify(this.snapshot));
+            this.computeSnapshotCache();
+            this.updateCharts();
+        },
+
+        loadSnapshot() {
+            if (!this.snapshot) return;
+            this.valuationMode = this.snapshot.view.valuationMode;
+            this.simYears = this.snapshot.view.simYears;
+            this.inspectorYear = this.snapshot.view.simYears;
+            this.applyState(JSON.parse(JSON.stringify(this.snapshot.i)));
+            this.calculate();
+            this.save();
+            this.calculateMatrixDebounced();
+        },
+
+        clearSnapshot() {
+            this.snapshot = null;
+            this.snapshotSaveOpen = false;
+            snapshotCache = null;
+            snapshotCacheInfl = null;
+            snapshotCacheInflRate = null;
+            safeStorageRemove(SNAPSHOT_STORAGE_KEY);
+            this.updateCharts();
+        },
+
+        getSnapshotSeries(len) {
+            if (!this.snapshot) return null;
+            const currentInfl = Boolean(this.i.settings.inflationAdjusted);
+            const currentInflRate = toFiniteNum(this.i.personal.rent.inflation, 3, -99, 100);
+            if (!snapshotCache || snapshotCacheInfl !== currentInfl || (currentInfl && snapshotCacheInflRate !== currentInflRate)) {
+                this.computeSnapshotCache();
+            }
+            if (!snapshotCache) return null;
+            const possibleMap = {
+                A: true,
+                B: Boolean(snapshotCache.possibleB),
+                C: Boolean(snapshotCache.possibleB),
+                D: Boolean(snapshotCache.possibleD),
+                E: Boolean(snapshotCache.possibleE),
+                F: Boolean(snapshotCache.possibleF)
+            };
+            const stratMap = {
+                A: snapshotCache.stratA,
+                B: snapshotCache.stratB,
+                C: snapshotCache.stratC,
+                D: snapshotCache.stratD,
+                E: snapshotCache.stratE,
+                F: snapshotCache.stratF
+            };
+            const code = this.snapshot.strategyCode;
+            const target = (possibleMap[code] && stratMap[code]) ? stratMap[code] : snapshotCache.stratA;
+            if (!target) return null;
+            const arr = this.valuationMode === 'gross' ? target.netWorth : target.netWorthLiquid;
+            return Array.isArray(arr) ? arr.slice(0, len) : null;
+        },
+
+        get snapshotComparison() {
+            if (!this.snapshot || !this.results) return null;
+            const idx = Math.max(0, Math.min(39, (Number(this.inspectorYear) || 1) - 1));
+            const snapSeries = this.getSnapshotSeries(idx + 1);
+            if (!snapSeries || snapSeries[idx] === undefined) return null;
+            const snapVal = snapSeries[idx];
+
+            const activeList = this.getActiveStrategyList(this.results, idx);
+            if (activeList.length === 0) return null;
+            const match = activeList.find(s => s.code === this.snapshot.strategyCode);
+            const sorted = [...activeList].sort((a, b) => b.val - a.val);
+            const current = match || sorted[0];
+            const diff = current.val - snapVal;
+            const roundedDiffK = Math.round(diff / 1000) || 0;
+
+            return {
+                label: this.snapshot.label,
+                snapshotStrategyName: this.snapshot.strategyName,
+                currentStrategyName: current.name,
+                isSameStrategy: Boolean(match),
+                year: idx + 1,
+                snapshotVal: snapVal,
+                currentVal: current.val,
+                diff,
+                diffFormatted: `${roundedDiffK > 0 ? '+' : ''}${this.formatCurrencyK(diff)}`,
+                diffClass: roundedDiffK > 0 ? 'bg-emerald-100 text-emerald-800' : (roundedDiffK < 0 ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-700')
+            };
         },
 
         get miniResult() {
@@ -457,12 +992,12 @@ function calculatorLogic() {
             
             // 1. Gather active strategies
             const strats = [
-                {name: 'Rent', val: this.getNW(r.stratA, idx), type: 'Rent', color: 'bg-slate-800', icon: '🏖️'},
-                {name: 'Buy Home', val: (r.possibleB && this.i.home.active) ? this.getNW(r.stratB, idx) : -Infinity, type: 'Buy', color: 'bg-blue-600', icon: '🏠'},
-                {name: 'Lodger', val: (r.possibleB && this.i.home.active && this.i.home.lodger.active) ? this.getNW(r.stratC, idx) : -Infinity, type: 'Buy', color: 'bg-emerald-600', icon: '🏠'}, // Green for Lodger
-                {name: 'BTL (Co)', val: (r.possibleD && this.i.btl.active && this.i.btl.wrappers.company) ? this.getNW(r.stratD, idx) : -Infinity, type: 'Buy', color: 'bg-purple-600', icon: '🏗️'},
-                {name: 'BTL (Pers)', val: (r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal) ? this.getNW(r.stratE, idx) : -Infinity, type: 'Buy', color: 'bg-orange-600', icon: '🏗️'},
-                {name: 'Home+BTL', val: (r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company) ? this.getNW(r.stratF, idx) : -Infinity, type: 'Buy', color: 'bg-indigo-600', icon: '🚀'}
+                {name: 'Rent', val: this.getNW(r.stratA, idx), type: 'Rent', color: STRATEGY_BAR_CLASSES.A, icon: '🏖️'},
+                {name: 'Buy Home', val: (r.possibleB && this.i.home.active) ? this.getNW(r.stratB, idx) : -Infinity, type: 'Buy', color: STRATEGY_BAR_CLASSES.B, icon: '🏠'},
+                {name: 'Lodger', val: (r.possibleB && this.i.home.active && this.i.home.lodger.active) ? this.getNW(r.stratC, idx) : -Infinity, type: 'Buy', color: STRATEGY_BAR_CLASSES.C, icon: '🏠'},
+                {name: 'BTL (Co)', val: (r.possibleD && this.i.btl.active && this.i.btl.wrappers.company) ? this.getNW(r.stratD, idx) : -Infinity, type: 'Buy', color: STRATEGY_BAR_CLASSES.D, icon: '🏗️'},
+                {name: 'BTL (Pers)', val: (r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal) ? this.getNW(r.stratE, idx) : -Infinity, type: 'Buy', color: STRATEGY_BAR_CLASSES.E, icon: '🏗️'},
+                {name: 'Home+BTL', val: (r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company) ? this.getNW(r.stratF, idx) : -Infinity, type: 'Buy', color: STRATEGY_BAR_CLASSES.F, icon: '🚀'}
             ].filter(s => s.val > -Infinity);
 
             if (strats.length === 0) return null;
@@ -883,17 +1418,17 @@ function calculatorLogic() {
             const list = [
                 {name: 'Rent', nw: this.getNW(r.stratA, y), liq: r.stratA.liquidHistory[y], int: r.stratA.totalInterest[y], shortfall: getShortfall(r.stratA), coShortfall: getCoShortfall(r.stratA), firstShortfallYear: r.stratA.firstShortfallYear || null, firstCoShortfallYear: r.stratA.firstCoShortfallYear || null, code: 'A', type: 'Rent', visible: true},
                 {name: 'Buy Home', nw: this.getNW(r.stratB, y), liq: r.stratB.liquidHistory[y], int: r.stratB.totalInterest[y], shortfall: getShortfall(r.stratB), coShortfall: getCoShortfall(r.stratB), firstShortfallYear: r.stratB.firstShortfallYear || null, firstCoShortfallYear: r.stratB.firstCoShortfallYear || null, code: 'B', type: 'Buy', visible: r.possibleB && this.i.home.active},
-                {name: 'Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], shortfall: getShortfall(r.stratC), coShortfall: getCoShortfall(r.stratC), firstShortfallYear: r.stratC.firstShortfallYear || null, firstCoShortfallYear: r.stratC.firstCoShortfallYear || null, code: 'C', type: 'Buy', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
-                {name: 'BTL (Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], shortfall: getShortfall(r.stratD), coShortfall: getCoShortfall(r.stratD), firstShortfallYear: r.stratD.firstShortfallYear || null, firstCoShortfallYear: r.stratD.firstCoShortfallYear || null, code: 'D', type: 'Inv', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
-                {name: 'BTL (Pers)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], shortfall: getShortfall(r.stratE), coShortfall: getCoShortfall(r.stratE), firstShortfallYear: r.stratE.firstShortfallYear || null, firstCoShortfallYear: r.stratE.firstCoShortfallYear || null, code: 'E', type: 'Inv', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
-                {name: 'Home+BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], shortfall: getShortfall(r.stratF), coShortfall: getCoShortfall(r.stratF), firstShortfallYear: r.stratF.firstShortfallYear || null, firstCoShortfallYear: r.stratF.firstCoShortfallYear || null, code: 'F', type: 'Mix', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
-            ].filter(s => s.visible).map(s => ({...s, eq: (s.nw + s.shortfall) - s.liq}));
+                {name: 'Buy Home + Lodger', nw: this.getNW(r.stratC, y), liq: r.stratC.liquidHistory[y], int: r.stratC.totalInterest[y], shortfall: getShortfall(r.stratC), coShortfall: getCoShortfall(r.stratC), firstShortfallYear: r.stratC.firstShortfallYear || null, firstCoShortfallYear: r.stratC.firstCoShortfallYear || null, code: 'C', type: 'Buy', visible: r.possibleB && this.i.home.active && this.i.home.lodger.active},
+                {name: 'BTL (Ltd Co)', nw: this.getNW(r.stratD, y), liq: r.stratD.liquidHistory[y], int: r.stratD.totalInterest[y], shortfall: getShortfall(r.stratD), coShortfall: getCoShortfall(r.stratD), firstShortfallYear: r.stratD.firstShortfallYear || null, firstCoShortfallYear: r.stratD.firstCoShortfallYear || null, code: 'D', type: 'Inv', visible: r.possibleD && this.i.btl.active && this.i.btl.wrappers.company},
+                {name: 'BTL (Personal)', nw: this.getNW(r.stratE, y), liq: r.stratE.liquidHistory[y], int: r.stratE.totalInterest[y], shortfall: getShortfall(r.stratE), coShortfall: getCoShortfall(r.stratE), firstShortfallYear: r.stratE.firstShortfallYear || null, firstCoShortfallYear: r.stratE.firstCoShortfallYear || null, code: 'E', type: 'Inv', visible: r.possibleE && this.i.btl.active && this.i.btl.wrappers.personal},
+                {name: 'Home + BTL', nw: this.getNW(r.stratF, y), liq: r.stratF.liquidHistory[y], int: r.stratF.totalInterest[y], shortfall: getShortfall(r.stratF), coShortfall: getCoShortfall(r.stratF), firstShortfallYear: r.stratF.firstShortfallYear || null, firstCoShortfallYear: r.stratF.firstCoShortfallYear || null, code: 'F', type: 'Mix', visible: r.possibleF && this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company}
+            ].filter(s => s.visible).map(s => ({...s, eq: (s.nw + s.shortfall) - s.liq, accentColor: STRATEGY_COLORS[s.code]}));
 
             const max = Math.max(...list.map(s=>s.nw)), min = Math.min(...list.map(s=>s.nw));
             return list.map(s => {
-                let highlightClass = (s.nw === max) ? "border-green-500 bg-green-50 ring-1 ring-green-500" : (s.nw === min && list.length>1) ? "border-red-300 bg-red-50 opacity-90" : "border-gray-300 bg-gray-50";
+                let highlightClass = (s.nw === max) ? "bg-green-50/70 ring-1 ring-green-400" : (s.nw === min && list.length>1) ? "bg-red-50/50 ring-1 ring-red-200" : "bg-gray-50 ring-1 ring-gray-200";
                 let badge = (s.nw === max) ? 'BEST' : (s.nw === min && list.length>1) ? 'WORST' : '';
-                let badgeClass = (s.nw === max) ? 'text-green-700 bg-green-200' : 'text-red-700 bg-red-200';
+                let badgeClass = (s.nw === max) ? 'text-green-800 bg-green-200' : 'text-red-800 bg-red-200';
                 
                 let equityLabel = (s.type === 'Rent') ? '📉 Exit Tax' : '🏠 Equity';
                 let equityVal = (s.type === 'Rent') ? Math.max(0, s.liq - (s.nw + s.shortfall)) : ((s.nw + s.shortfall) - s.liq);
@@ -973,19 +1508,35 @@ function calculatorLogic() {
             const mkDs = (lbl, s, color, hidden) => ({ label: lbl, data: getData(s), borderColor: color, borderWidth: 2, tension: 0.3, hidden });
             
             const nwDatasets = [
-                mkDs('Rent', r.stratA, '#94a3b8', false)
+                mkDs('Rent', r.stratA, STRATEGY_COLORS.A, false)
             ];
             
             if (this.i.home.active) {
-                nwDatasets.push(mkDs('Buy Home', r.stratB, '#3b82f6', !r.possibleB));
-                if (this.i.home.lodger.active) nwDatasets.push(mkDs('Buy Home + Lodger', r.stratC, '#10b981', !r.possibleB));
+                nwDatasets.push(mkDs('Buy Home', r.stratB, STRATEGY_COLORS.B, !r.possibleB));
+                if (this.i.home.lodger.active) nwDatasets.push(mkDs('Buy Home + Lodger', r.stratC, STRATEGY_COLORS.C, !r.possibleB));
             }
             if (this.i.btl.active) {
-                if (this.i.btl.wrappers.company) nwDatasets.push(mkDs('BTL (Ltd Co)', r.stratD, '#8b5cf6', !r.possibleD));
-                if (this.i.btl.wrappers.personal) nwDatasets.push(mkDs('BTL (Personal)', r.stratE, '#f97316', !r.possibleE));
+                if (this.i.btl.wrappers.company) nwDatasets.push(mkDs('BTL (Ltd Co)', r.stratD, STRATEGY_COLORS.D, !r.possibleD));
+                if (this.i.btl.wrappers.personal) nwDatasets.push(mkDs('BTL (Personal)', r.stratE, STRATEGY_COLORS.E, !r.possibleE));
             }
             if (this.i.home.active && this.i.btl.active && this.i.btl.wrappers.company) {
-                nwDatasets.push(mkDs('Home + BTL', r.stratF, '#eab308', !r.possibleF));
+                nwDatasets.push(mkDs('Home + BTL', r.stratF, STRATEGY_COLORS.F, !r.possibleF));
+            }
+
+            if (this.snapshot) {
+                const snapData = this.getSnapshotSeries(len);
+                if (snapData) {
+                    nwDatasets.push({
+                        label: `Snapshot: ${this.snapshot.label} (${this.snapshot.strategyName})`,
+                        data: snapData,
+                        borderColor: '#1e293b',
+                        borderWidth: 2,
+                        borderDash: [6, 4],
+                        pointRadius: 0,
+                        tension: 0.3,
+                        fill: false
+                    });
+                }
             }
             
             if (nwChart) {
@@ -1073,7 +1624,7 @@ function calculatorLogic() {
             }
         },
 
-        save() { localStorage.setItem('rentVsBuyData_v3', JSON.stringify(this.i)); }
+        save() { safeStorageSet('rentVsBuyData_v3', JSON.stringify(this.i)); }
     };
 }
 

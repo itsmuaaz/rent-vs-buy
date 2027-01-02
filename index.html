@@ -28,9 +28,22 @@
         .input-field:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 2px #2563eb; }
         canvas { max-height: 400px; }
         .has-tooltip { position: relative; cursor: help; border-bottom: 1px dashed #9ca3af; }
-        .tooltip { visibility: hidden; width: 200px; background-color: #1f2937; color: #fff; text-align: center; border-radius: 6px; padding: 5px; position: absolute; z-index: 100; bottom: 125%; left: 50%; margin-left: -100px; opacity: 0; transition: opacity 0.3s; font-size: 0.75rem; font-weight: normal; pointer-events: none; }
-        .has-tooltip:hover .tooltip { visibility: visible; opacity: 1; }
+        .has-tooltip:focus { outline: 2px solid #6366f1; outline-offset: 2px; border-radius: 2px; }
+        .tooltip { visibility: hidden; width: 210px; max-width: calc(100vw - 2rem); background-color: #1f2937; color: #fff; text-align: center; border-radius: 6px; padding: 6px 8px; position: absolute; z-index: 100; bottom: 125%; left: 50%; transform: translateX(-50%); opacity: 0; transition: opacity 0.2s; font-size: 0.75rem; font-weight: normal; line-height: 1.35; pointer-events: none; }
+        .has-tooltip:not([data-dismissed="true"]):hover .tooltip,
+        .has-tooltip:not([data-dismissed="true"]):focus .tooltip,
+        .has-tooltip:not([data-dismissed="true"]):focus-within .tooltip,
+        .has-tooltip[data-open="true"] .tooltip { visibility: visible; opacity: 1; }
         .tooltip::after { content: ""; position: absolute; top: 100%; left: 50%; margin-left: -5px; border-width: 5px; border-style: solid; border-color: #1f2937 transparent transparent transparent; }
+        .tooltip-right { left: auto; right: 0; transform: none; }
+        .tooltip-right::after { left: auto; right: 16px; margin-left: 0; }
+        .tooltip-left { left: 0; right: auto; transform: none; }
+        .tooltip-left::after { left: 16px; margin-left: 0; }
+        @media (max-width: 359px) {
+            .tooltip-right { left: 0; right: auto; }
+            .tooltip-right::after { left: 16px; right: auto; }
+        }
+        .axis-label-vertical { writing-mode: vertical-rl; transform: rotate(180deg); }
         @media print {
             .no-print { display: none !important; }
             body, main { height: auto !important; overflow: visible !important; display: block !important; }
@@ -40,172 +53,202 @@
         }
         /* Range Slider Styling */
         input[type=range] { -webkit-appearance: none; width: 100%; background: transparent; }
-        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%; background: #4f46e5; cursor: pointer; margin-top: -6px; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 18px; width: 18px; border-radius: 50%; background: #4f46e5; cursor: pointer; margin-top: -7px; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
         input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 4px; cursor: pointer; background: #e5e7eb; border-radius: 2px; }
     </style>
 </head>
-<body class="bg-gray-50 text-gray-800 font-sans md:h-screen flex flex-col md:overflow-hidden" x-data="calculator()">
+<body class="bg-gray-50 text-gray-800 font-sans md:h-screen flex flex-col md:overflow-hidden" x-data="calculator()" @keydown.escape.window="if (wizardOpen) closeWizard()">
 
     <!-- Header -->
-    <header class="bg-white border-b border-gray-200 p-4 shadow-sm z-10 flex-shrink-0">
-        <div class="max-w-7xl mx-auto flex justify-between items-center">
-            <h1 class="text-xl font-bold text-slate-800 tracking-tight">
+    <header class="bg-white border-b border-gray-200 px-4 py-3 shadow-sm z-20 flex-shrink-0">
+        <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-2">
+            <h1 class="text-lg sm:text-xl font-bold text-slate-800 tracking-tight">
                 🇬🇧 UK Property Strategy Simulator
             </h1>
-            <div class="flex items-center gap-3 no-print">
-                <a href="https://github.com/itsmuaaz/rent-vs-buy" target="_blank" rel="noopener noreferrer" class="text-sm bg-gray-50 text-gray-700 px-3 py-1 rounded hover:bg-gray-100 transition flex items-center gap-2 border border-gray-200">
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-                    GitHub
+            <div class="flex items-center gap-2 no-print">
+                <a href="https://github.com/itsmuaaz/rent-vs-buy" target="_blank" rel="noopener noreferrer" class="text-sm bg-gray-50 text-gray-700 px-3 py-1.5 min-h-[40px] rounded-md hover:bg-gray-100 transition flex items-center gap-2 border border-gray-200">
+                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+                    <span>GitHub</span>
                 </a>
-                <button @click="copyLink" class="text-sm bg-indigo-50 text-indigo-700 px-3 py-1 rounded hover:bg-indigo-100 transition" x-text="shareStatus === 'copied' ? 'Copied! ✅' : (shareStatus === 'url-updated' ? 'URL Updated 🔗' : 'Share 🔗')"></button>
+                <button type="button" @click="copyLink" class="text-sm bg-indigo-50 text-indigo-700 px-3 py-1.5 min-h-[40px] rounded-md hover:bg-indigo-100 transition font-medium" x-text="shareStatus === 'copied' ? 'Copied! ✅' : (shareStatus === 'url-updated' ? 'URL Updated 🔗' : 'Share 🔗')"></button>
             </div>
         </div>
     </header>
 
+    <!-- Mobile Sticky Tabs (Results | Inputs) -->
+    <nav class="md:hidden sticky top-0 z-30 bg-white border-b border-gray-200 shadow-sm flex no-print" role="tablist" aria-label="Dashboard sections">
+        <button type="button"
+                role="tab"
+                id="tab-results"
+                aria-controls="panel-results"
+                :aria-selected="(mobileTab === 'results').toString()"
+                @click="setMobileTab('results')"
+                class="flex-1 min-h-[44px] text-sm font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500"
+                :class="mobileTab === 'results' ? 'border-indigo-600 text-indigo-700 bg-indigo-50/40' : 'border-transparent text-gray-500 hover:text-gray-700'">
+            <span>📊</span>
+            <span>Results</span>
+        </button>
+        <button type="button"
+                role="tab"
+                id="tab-inputs"
+                aria-controls="panel-inputs"
+                :aria-selected="(mobileTab === 'inputs').toString()"
+                @click="setMobileTab('inputs')"
+                class="flex-1 min-h-[44px] text-sm font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500"
+                :class="mobileTab === 'inputs' ? 'border-indigo-600 text-indigo-700 bg-indigo-50/40' : 'border-transparent text-gray-500 hover:text-gray-700'">
+            <span>⚙️</span>
+            <span>Inputs</span>
+        </button>
+    </nav>
+
     <div class="flex flex-col md:flex-row flex-1 min-h-0 overflow-auto md:overflow-hidden">
         
         <!-- SIDEBAR: ASSET CONFIGURATION -->
-        <aside class="w-full md:w-96 bg-white border-b md:border-b-0 md:border-r border-gray-200 md:overflow-y-auto flex-shrink-0 p-4 pb-24 md:pb-32 no-print">
+        <aside id="panel-inputs"
+               class="w-full md:w-96 bg-white border-b md:border-b-0 md:border-r border-gray-200 md:overflow-y-auto flex-shrink-0 p-4 pb-28 md:pb-32 no-print"
+               :class="mobileTab === 'inputs' ? 'block' : 'hidden md:block'">
+
+            <!-- Opt-in Strategy Scout Trigger -->
+            <button type="button"
+                    @click="openWizard()"
+                    class="w-full mb-5 min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold shadow-sm transition flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500">
+                <span aria-hidden="true">🧭</span>
+                <span>Strategy Scout (Guided Setup)</span>
+            </button>
+
             <h2 class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Quick Start (Presets)</h2>
             
             <!-- PRESETS GRID -->
             <div class="grid grid-cols-2 gap-2 mb-6">
-                <button @click="applyPreset('nomad')" class="px-3 py-2 bg-gray-50 border border-gray-200 rounded text-xs font-medium hover:bg-gray-100 hover:border-gray-300 text-left transition" title="Rent cheap, invest hard">🌍 Digital Nomad</button>
-                <button @click="applyPreset('london')" class="px-3 py-2 bg-blue-50 border border-blue-100 rounded text-xs font-medium hover:bg-blue-100 hover:border-blue-200 text-blue-800 text-left transition" title="High rent, buying makes sense">🇬🇧 London Pro</button>
-                <button @click="applyPreset('starter')" class="px-3 py-2 bg-green-50 border border-green-100 rounded text-xs font-medium hover:bg-green-100 hover:border-green-200 text-green-800 text-left transition" title="Get a lodger to help">🏠 Smart Starter</button>
-                <button @click="applyPreset('landlord')" class="px-3 py-2 bg-purple-50 border border-purple-100 rounded text-xs font-medium hover:bg-purple-100 hover:border-purple-200 text-purple-800 text-left transition" title="Build a portfolio">🏗️ Landlord</button>
+                <button type="button" @click="applyPreset('nomad')" class="min-h-[42px] px-3 py-2 bg-gray-50 border border-gray-200 rounded text-xs font-medium hover:bg-gray-100 hover:border-gray-300 text-left transition" title="Rent cheap, invest hard">🌍 Digital Nomad</button>
+                <button type="button" @click="applyPreset('london')" class="min-h-[42px] px-3 py-2 bg-blue-50 border border-blue-100 rounded text-xs font-medium hover:bg-blue-100 hover:border-blue-200 text-blue-800 text-left transition" title="High rent, buying makes sense">🇬🇧 London Pro</button>
+                <button type="button" @click="applyPreset('starter')" class="min-h-[42px] px-3 py-2 bg-green-50 border border-green-100 rounded text-xs font-medium hover:bg-green-100 hover:border-green-200 text-green-800 text-left transition" title="Get a lodger to help">🏠 Smart Starter</button>
+                <button type="button" @click="applyPreset('landlord')" class="min-h-[42px] px-3 py-2 bg-purple-50 border border-purple-100 rounded text-xs font-medium hover:bg-purple-100 hover:border-purple-200 text-purple-800 text-left transition" title="Build a portfolio">🏗️ Landlord</button>
             </div>
 
             <h2 class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4">Detailed Inputs</h2>
 
             <!-- SECTION 1: PERSONAL & RENT (Collapsible) -->
             <div class="mb-6 border-b border-gray-100 pb-4" x-data="{ open: true }">
-                <div class="flex items-center justify-between mb-3 cursor-pointer" @click="open = !open">
+                <button type="button" class="w-full flex items-center justify-between mb-3 cursor-pointer text-left min-h-[40px] rounded focus:outline-none focus:ring-2 focus:ring-indigo-500" @click="open = !open" :aria-expanded="open.toString()">
                     <h3 class="font-bold text-slate-800 flex items-center gap-2">
                         <span class="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center text-sm">1</span>
                         Your Baseline (Renting)
                     </h3>
-                    <div class="text-gray-400 transform transition-transform" :class="open ? 'rotate-180' : ''">
+                    <span class="text-gray-400 transform transition-transform" :class="open ? 'rotate-180' : ''" aria-hidden="true">
                         <svg class="w-5 h-5"><use href="#icon-chevron-down"></use></svg>
-                    </div>
-                </div>
+                    </span>
+                </button>
                 
-                <div x-show="open" x-collapse class="pl-8 space-y-3" x-data="{ showAdv: true }">
-                    <div class="grid grid-cols-2 gap-2">
+                <div x-show="open" x-collapse class="pl-2 sm:pl-4 space-y-3" x-data="{ showAdv: true }">
+                    <div class="grid grid-cols-2 gap-2 items-end">
                         <div class="input-group mb-0">
-                            <label class="input-label">Current Rent (£/mo)</label>
-                            <input type="text" inputmode="numeric" x-money="i.personal.rent.current" class="input-field">
+                            <label for="input-rent-current" class="input-label">Current Rent (£/mo)</label>
+                            <input id="input-rent-current" type="text" inputmode="numeric" x-money="i.personal.rent.current" class="input-field">
                         </div>
-                        <div>
-                            <div class="flex justify-between items-end mb-1">
-                                <label class="input-label mb-0"><span class="has-tooltip">Monthly Savings (£)<span class="tooltip">Money left over after rent and lifestyle expenses.</span></span></label>
-                                <div class="flex items-center gap-1 has-tooltip cursor-pointer pb-0.5">
-                                    <input type="checkbox" x-model="lockedBudget" class="w-3 h-3 text-indigo-600 rounded cursor-pointer focus:ring-0">
-                                    <span class="text-[10px] font-bold uppercase tracking-wide select-none" 
-                                          :class="lockedBudget ? 'text-indigo-600' : 'text-gray-400'"
-                                          @click="lockedBudget = !lockedBudget"
-                                          x-text="lockedBudget ? '🔒 Locked' : '🔓 Unlocked'">
-                                    </span>
-                                    <span class="tooltip w-48 right-0 bottom-full mb-1 translate-x-0 left-auto m-0">
-                                        <strong>Budget Lock:</strong> When locked, changing Rent automatically adjusts Savings (and vice versa) to keep your Total Budget constant.
-                                    </span>
-                                </div>
-                            </div>
-                            <input type="text" inputmode="numeric" x-money="i.personal.monthlySavings" class="input-field">
+                        <div class="input-group mb-0">
+                            <label for="input-monthly-savings" class="input-label"><span class="has-tooltip" tabindex="0">Monthly Savings (£)<span class="tooltip">Money left over after rent and lifestyle expenses.</span></span></label>
+                            <input id="input-monthly-savings" type="text" inputmode="numeric" x-money="i.personal.monthlySavings" class="input-field">
                         </div>
                     </div>
 
-                    <!-- Total Budget Display -->
+                    <!-- Total Budget Display + Budget Lock -->
                     <div class="p-3 bg-indigo-50 border border-indigo-100 rounded text-xs text-indigo-800">
-                        <div class="font-bold flex justify-between">
-                            <span>Total Monthly Budget:</span>
-                            <span x-text="`£${(i.personal.monthlySavings + i.personal.rent.current).toLocaleString()}`"></span>
+                        <div class="font-bold flex flex-wrap justify-between items-center gap-2">
+                            <span>Total Monthly Budget: <span x-text="`£${(i.personal.monthlySavings + i.personal.rent.current).toLocaleString()}`"></span></span>
+                            <label for="input-budget-lock" class="inline-flex items-center gap-1.5 cursor-pointer select-none has-tooltip font-bold text-[11px] px-2 py-1 rounded border focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-1" :class="lockedBudget ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-300'">
+                                <input id="input-budget-lock" type="checkbox" x-model="lockedBudget" class="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer sr-only">
+                                <span x-text="lockedBudget ? '🔒 Locked' : '🔓 Unlocked'"></span>
+                                <span class="tooltip tooltip-right w-52">
+                                    <strong>Budget Lock:</strong> When locked, changing Rent adjusts Savings (and vice versa) to keep Total Budget constant.
+                                </span>
+                            </label>
                         </div>
-                        <div class="mt-1 opacity-90">
+                        <div class="mt-1.5 opacity-90">
                             Shared budget assumption (grows with Budget Growth %). If buying is cheaper than rent, the surplus is <strong>automatically invested</strong>.
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-2">
+                    <div class="grid grid-cols-2 gap-2 items-end">
                         <div>
-                            <label class="input-label"><span class="has-tooltip">Total Liquid Assets (£)<span class="tooltip">The sum of all your available money: Cash Savings + ISAs + General Investments.</span></span></label>
-                            <input type="text" inputmode="numeric" x-money="i.personal.liquidAssets" class="input-field">
+                            <label for="input-liquid-assets" class="input-label"><span class="has-tooltip" tabindex="0">Total Liquid Assets (£)<span class="tooltip tooltip-left">The sum of all your available money: Cash Savings + ISAs + General Investments.</span></span></label>
+                            <input id="input-liquid-assets" type="text" inputmode="numeric" x-money="i.personal.liquidAssets" class="input-field">
                         </div>
                         <div>
-                            <label class="input-label"><span class="has-tooltip">Of which, held in ISA (£)<span class="tooltip">The portion of your liquid assets currently wrapped in an ISA (Tax-free).</span></span></label>
-                            <input type="text" inputmode="numeric" x-money="i.personal.isaBalance" class="input-field" :class="{'border-red-500 ring-1 ring-red-500': i.personal.isaBalance > i.personal.liquidAssets}">
-                            <div class="text-[10px] mt-1 font-medium" 
-                                 :class="i.personal.isaBalance > i.personal.liquidAssets ? 'text-red-600' : 'text-gray-500'"
-                                 x-text="i.personal.isaBalance > i.personal.liquidAssets ? '⚠️ Error: Exceeds Total Assets' : 'ℹ️ Non-ISA Cash: £' + (i.personal.liquidAssets - i.personal.isaBalance).toLocaleString()"></div>
+                            <label for="input-isa-balance" class="input-label"><span class="has-tooltip" tabindex="0">Held in ISA (£)<span class="tooltip">The portion of your liquid assets currently wrapped in an ISA (Tax-free).</span></span></label>
+                            <input id="input-isa-balance" type="text" inputmode="numeric" x-money="i.personal.isaBalance" class="input-field" :class="{'border-red-500 ring-1 ring-red-500': i.personal.isaBalance > i.personal.liquidAssets}">
                         </div>
                     </div>
+                    <div class="text-[11px] font-medium -mt-1.5" 
+                         :class="i.personal.isaBalance > i.personal.liquidAssets ? 'text-red-600' : 'text-gray-500'"
+                         x-text="i.personal.isaBalance > i.personal.liquidAssets ? '⚠️ Error: ISA exceeds Total Liquid Assets' : 'ℹ️ Non-ISA Cash: £' + (i.personal.liquidAssets - i.personal.isaBalance).toLocaleString()"></div>
 
                     <!-- Advanced Toggle -->
-                    <button @click="showAdv = !showAdv" class="text-xs font-bold text-indigo-600 flex items-center gap-1 mt-2 focus:outline-none">
+                    <button type="button" @click="showAdv = !showAdv" class="text-xs font-bold text-indigo-600 flex items-center gap-1 mt-2 min-h-[36px] focus:outline-none focus:ring-2 focus:ring-indigo-500 rounded" :aria-expanded="showAdv.toString()">
                         <span x-text="showAdv ? '▼ Hide Advanced Settings' : '▶ Advanced Settings (Inflation, Growth, Tax)'"></span>
                     </button>
 
                     <!-- Advanced Block -->
-                    <div x-show="showAdv" x-collapse class="space-y-3 p-3 bg-gray-50 rounded-lg border border-gray-100 mt-2">
+                    <div x-show="showAdv" x-collapse class="space-y-3 p-3 bg-gray-50 rounded-lg border border-gray-100 mt-1">
                         <div class="flex justify-between items-center mb-1">
                             <span class="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Assumptions</span>
-                            <button @click="i.personal.stockGrowth=7; i.personal.propertyGrowth=3; i.personal.rent.inflation=3; i.personal.budgetGrowth=3;" class="text-[10px] text-indigo-500 hover:underline">Reset to UK Avg 🇬🇧</button>
+                            <button type="button" @click="i.personal.stockGrowth=7; i.personal.propertyGrowth=3; i.personal.rent.inflation=3; i.personal.budgetGrowth=3;" class="text-xs text-indigo-600 hover:underline font-medium min-h-[32px]">Reset to UK Avg 🇬🇧</button>
                         </div>
                         
-                        <div class="grid grid-cols-2 gap-2">
+                        <div class="grid grid-cols-2 gap-2 items-end">
                              <div>
-                                <label class="input-label">Stock Growth (%)</label>
-                                <div class="flex flex-col gap-1">
-                                    <input type="number" x-model.number="i.personal.stockGrowth" class="input-field" step="0.1">
-                                    <input type="range" x-model.number="i.personal.stockGrowth" min="0" max="12" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                                <label for="input-stock-growth" class="input-label">Stock Growth (%)</label>
+                                <div class="flex flex-col gap-1.5">
+                                    <input id="input-stock-growth" type="number" x-model.number="i.personal.stockGrowth" class="input-field" step="0.1">
+                                    <input type="range" aria-label="Stock Growth slider" x-model.number="i.personal.stockGrowth" min="0" max="12" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
                                 </div>
                             </div>
                             <div>
-                                <label class="input-label">Property Growth (%)</label>
-                                <div class="flex flex-col gap-1">
-                                    <input type="number" x-model.number="i.personal.propertyGrowth" class="input-field" step="0.1">
-                                    <input type="range" x-model.number="i.personal.propertyGrowth" min="-2" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                                <label for="input-prop-growth" class="input-label">Prop Growth (%)</label>
+                                <div class="flex flex-col gap-1.5">
+                                    <input id="input-prop-growth" type="number" x-model.number="i.personal.propertyGrowth" class="input-field" step="0.1">
+                                    <input type="range" aria-label="Property Growth slider" x-model.number="i.personal.propertyGrowth" min="-2" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
                                 </div>
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-2 gap-2">
+                        <div class="grid grid-cols-2 gap-2 items-end">
                             <div class="input-group mb-0">
-                                <label class="input-label"><span class="has-tooltip">Rent Inflation (%)<span class="tooltip">Annual increase in rent price. Historically matches wage growth (~3%).</span></span></label>
-                                <div class="flex flex-col gap-1">
-                                    <input type="number" x-model.number="i.personal.rent.inflation" class="input-field" step="0.1">
-                                    <input type="range" x-model.number="i.personal.rent.inflation" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                                <label for="input-rent-inflation" class="input-label"><span class="has-tooltip" tabindex="0">Rent Inflation (%)<span class="tooltip tooltip-left">Annual increase in rent price. Historically matches wage growth (~3%).</span></span></label>
+                                <div class="flex flex-col gap-1.5">
+                                    <input id="input-rent-inflation" type="number" x-model.number="i.personal.rent.inflation" class="input-field" step="0.1">
+                                    <input type="range" aria-label="Rent Inflation slider" x-model.number="i.personal.rent.inflation" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
                                 </div>
                             </div>
                             <div class="input-group mb-0">
-                                <label class="input-label"><span class="has-tooltip">Budget Growth (%)<span class="tooltip">Annual budget/wage growth applied to your total monthly budget. Set to 0% for a fixed nominal budget.</span></span></label>
-                                <div class="flex flex-col gap-1">
-                                    <input type="number" x-model.number="i.personal.budgetGrowth" class="input-field" step="0.1" min="0" max="10">
-                                    <input type="range" x-model.number="i.personal.budgetGrowth" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                                <label for="input-budget-growth" class="input-label"><span class="has-tooltip" tabindex="0">Budget Growth (%)<span class="tooltip tooltip-right">Annual budget/wage growth applied to your total monthly budget. Set to 0% for a fixed nominal budget.</span></span></label>
+                                <div class="flex flex-col gap-1.5">
+                                    <input id="input-budget-growth" type="number" x-model.number="i.personal.budgetGrowth" class="input-field" step="0.1" min="0" max="10">
+                                    <input type="range" aria-label="Budget Growth slider" x-model.number="i.personal.budgetGrowth" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
                                 </div>
                             </div>
                         </div>
                         
-                        <div class="grid grid-cols-2 gap-2">
+                        <div class="grid grid-cols-1 gap-3 pt-1">
                             <div class="input-group mb-0">
-                                <label class="input-label">Tax Band</label>
-                                <select x-model="i.personal.taxBand" class="input-field">
-                                    <option value="basic">Basic (20%)</option>
-                                    <option value="higher">Higher (40%)</option>
-                                    <option value="additional">Additional (45%)</option>
+                                <label for="input-tax-band" class="input-label">Tax Band</label>
+                                <select id="input-tax-band" x-model="i.personal.taxBand" class="input-field bg-white">
+                                    <option value="basic">Basic Rate (20%)</option>
+                                    <option value="higher">Higher Rate (40%)</option>
+                                    <option value="additional">Additional Rate (45%)</option>
                                 </select>
                             </div>
                             <div class="input-group mb-0">
-                                <label class="input-label"><span class="has-tooltip">Tax Regime<span class="tooltip">Compare current 2026/27 UK tax rules against announced Budget 2026 property income tax rates for 2027/28 (24%/44%/49%).</span></span></label>
-                                <select x-model="i.settings.taxYear" class="input-field">
-                                    <option value="2026/27">2026/27 (Current)</option>
-                                    <option value="2027/28">2027/28 (Budget 2026: 24/44/49% Prop)</option>
+                                <label for="input-tax-regime" class="input-label"><span class="has-tooltip" tabindex="0">Tax Regime<span class="tooltip tooltip-left">Compare current 2026/27 UK tax rules against announced Budget 2026 property income tax rates for 2027/28 (24%/44%/49%).</span></span></label>
+                                <select id="input-tax-regime" x-model="i.settings.taxYear" class="input-field bg-white">
+                                    <option value="2026/27">2026/27 (Current UK Rules)</option>
+                                    <option value="2027/28">2027/28 (Budget 2026: 24/44/49%)</option>
                                 </select>
                             </div>
                         </div>
-                        <div class="flex items-center justify-between pt-1">
-                            <label class="input-label mb-0">First Time Buyer?</label>
-                            <input type="checkbox" x-model="i.personal.isFTB" class="w-5 h-5 text-blue-600 rounded">
+                        <div class="flex items-center justify-between pt-1 min-h-[36px]">
+                            <label for="input-ftb" class="input-label mb-0 cursor-pointer">First Time Buyer?</label>
+                            <input id="input-ftb" type="checkbox" x-model="i.personal.isFTB" class="w-5 h-5 text-blue-600 rounded cursor-pointer">
                         </div>
                     </div>
                 </div>
@@ -213,106 +256,112 @@
 
             <!-- SECTION 2: MAIN HOME -->
             <div class="mb-6 border-b border-gray-100 pb-4">
-                <div class="flex items-center justify-between mb-3 cursor-pointer" @click="i.home.active = !i.home.active">
-                    <h3 class="font-bold text-slate-800 flex items-center gap-2">
-                        <span class="w-6 h-6 rounded-full flex items-center justify-center text-sm transition-colors" :class="i.home.active ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-400'">2</span>
+                <div class="flex items-center justify-between mb-3 min-h-[40px]">
+                    <h3 id="heading-main-home" class="font-bold text-slate-800 flex items-center gap-2 cursor-pointer" @click="i.home.active = !i.home.active">
+                        <span class="w-6 h-6 rounded-full flex items-center justify-center text-sm transition-colors" :class="i.home.active ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-400'" aria-hidden="true">2</span>
                         Main Home
                     </h3>
-                    <div class="w-12 h-6 bg-gray-200 rounded-full relative transition-colors" :class="i.home.active ? 'bg-blue-600' : 'bg-gray-200'">
-                        <div class="w-4 h-4 bg-white rounded-full absolute top-1 left-1 transition-transform" :class="i.home.active ? 'translate-x-6' : ''"></div>
-                    </div>
+                    <button type="button"
+                            role="switch"
+                            :aria-checked="i.home.active.toString()"
+                            aria-labelledby="heading-main-home"
+                            @click="i.home.active = !i.home.active"
+                            class="w-12 h-7 rounded-full relative transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 cursor-pointer shrink-0"
+                            :class="i.home.active ? 'bg-blue-600' : 'bg-gray-300'">
+                        <span class="w-5 h-5 bg-white rounded-full absolute top-1 left-1 shadow-sm transition-transform block" :class="i.home.active ? 'translate-x-5' : ''"></span>
+                    </button>
                 </div>
                 
-                <div x-show="i.home.active" x-collapse class="pl-8 space-y-3" x-data="{ showAdv: false, showReno: false }">
+                <div x-show="i.home.active" x-collapse class="pl-2 sm:pl-4 space-y-3" x-data="{ showAdv: false, showReno: false }">
                     <div class="input-group">
-                        <label class="input-label">Property Price (£)</label>
-                        <input type="text" inputmode="numeric" x-money="i.home.price" class="input-field">
+                        <label for="input-home-price" class="input-label">Property Price (£)</label>
+                        <input id="input-home-price" type="text" inputmode="numeric" x-money="i.home.price" class="input-field">
                     </div>
-                    <div class="grid grid-cols-2 gap-2">
+                    <div class="grid grid-cols-2 gap-2 items-end">
                         <div>
-                            <label class="input-label">Deposit (%)</label>
-                            <input type="number" x-model.number="i.home.depositPct" class="input-field">
+                            <label for="input-home-deposit-pct" class="input-label">Deposit (%)</label>
+                            <input id="input-home-deposit-pct" type="number" x-model.number="i.home.depositPct" class="input-field">
                         </div>
                         <div>
-                            <label class="input-label">Deposit (£)</label>
-                            <input type="text" inputmode="numeric" x-money="homeDepositAmount" class="input-field">
+                            <label for="input-home-deposit-amt" class="input-label">Deposit (£)</label>
+                            <input id="input-home-deposit-amt" type="text" inputmode="numeric" x-money="homeDepositAmount" class="input-field">
                         </div>
                     </div>
                     
-                    <div class="grid grid-cols-2 gap-2 mt-2">
+                    <div class="grid grid-cols-2 gap-2 mt-2 items-end">
                         <div>
-                            <label class="input-label"><span class="has-tooltip">Term (Years)<span class="tooltip">The duration of the mortgage. Longer terms lower monthly payments but increase total interest paid.</span></span></label>
-                            <input type="number" x-model.number="i.home.term" class="input-field" min="5" max="40">
+                            <label for="input-home-term" class="input-label"><span class="has-tooltip" tabindex="0">Term (Years)<span class="tooltip">The duration of the mortgage. Longer terms lower monthly payments but increase total interest paid.</span></span></label>
+                            <input id="input-home-term" type="number" x-model.number="i.home.term" class="input-field" min="5" max="40">
                         </div>
                          <div>
-                            <label class="input-label">Mortgage Rate (%)</label>
-                            <input type="number" x-model.number="i.home.rate" class="input-field" step="0.1">
+                            <label for="input-home-rate" class="input-label">Mortgage Rate (%)</label>
+                            <input id="input-home-rate" type="number" x-model.number="i.home.rate" class="input-field" step="0.1">
                         </div>
                     </div>
                     <div class="mt-1 mb-1">
-                        <input type="range" x-model.number="i.home.rate" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                        <input type="range" aria-label="Main Home mortgage rate slider" x-model.number="i.home.rate" min="0" max="10" step="0.1" class="accent-indigo-600 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
                     </div>
 
                     <!-- Advanced Toggle -->
-                    <button @click="showAdv = !showAdv" class="text-xs font-bold text-gray-500 flex items-center gap-1 mt-1 focus:outline-none hover:text-gray-700">
+                    <button type="button" @click="showAdv = !showAdv" class="text-xs font-bold text-gray-500 flex items-center gap-1 mt-1 min-h-[36px] focus:outline-none focus:ring-2 focus:ring-blue-500 rounded hover:text-gray-700" :aria-expanded="showAdv.toString()">
                         <span x-text="showAdv ? '▼ Hide Ownership Costs' : '▶ Advanced Ownership Costs (Fees, Maint)'"></span>
                     </button>
 
                     <div x-show="showAdv" x-collapse class="space-y-3 p-3 bg-gray-50 rounded-lg border border-gray-100">
-                        <div class="grid grid-cols-2 gap-2">
+                        <div class="grid grid-cols-2 gap-2 items-end">
                             <div>
-                                <label class="input-label"><span class="has-tooltip">Service Chg (£/yr)<span class="tooltip">Annual Service Charge + Ground Rent (Flat)</span></span></label>
-                                <input type="text" inputmode="numeric" x-money="i.home.serviceCharge" class="input-field">
+                                <label for="input-home-service-charge" class="input-label"><span class="has-tooltip" tabindex="0">Service Chg (£/yr)<span class="tooltip">Annual Service Charge + Ground Rent (Flat)</span></span></label>
+                                <input id="input-home-service-charge" type="text" inputmode="numeric" x-money="i.home.serviceCharge" class="input-field">
                             </div>
                             <div>
-                                <label class="input-label"><span class="has-tooltip">Maint (%/yr)<span class="tooltip">Annual repairs. Usually 1% of property value.</span></span></label>
-                                <input type="number" x-model.number="i.home.repairRate" class="input-field" step="0.1">
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2">
-                            <div>
-                                <label class="input-label"><span class="has-tooltip">Buying Fees (£)<span class="tooltip">Solicitor, Surveyor, Moving costs.</span></span></label>
-                                <input type="text" inputmode="numeric" x-money="i.home.buyingCost" class="input-field" @input="i.home.buyingCostDirty = true">
-                            </div>
-                            <div>
-                                <label class="input-label"><span class="has-tooltip">Selling Fee (%)<span class="tooltip">Estate Agent fee (1% - 2%) + VAT.</span></span></label>
-                                <input type="number" x-model.number="i.home.sellingCostPct" class="input-field" step="0.1">
+                                <label for="input-home-repair-rate" class="input-label"><span class="has-tooltip" tabindex="0">Maint (%/yr)<span class="tooltip">Annual repairs. Usually 1% of property value.</span></span></label>
+                                <input id="input-home-repair-rate" type="number" x-model.number="i.home.repairRate" class="input-field" step="0.1">
                             </div>
                         </div>
-                        <div class="grid grid-cols-2 gap-2">
+                        <div class="grid grid-cols-2 gap-2 items-end">
                             <div>
-                                <label class="input-label"><span class="has-tooltip">Overpayment (£/mo)<span class="tooltip">Extra monthly payment to reduce mortgage term.</span></span></label>
-                                <input type="text" inputmode="numeric" x-money="i.home.overpayment" class="input-field">
+                                <label for="input-home-buying-cost" class="input-label"><span class="has-tooltip" tabindex="0">Buying Fees (£)<span class="tooltip">Solicitor, Surveyor, Moving costs.</span></span></label>
+                                <input id="input-home-buying-cost" type="text" inputmode="numeric" x-money="i.home.buyingCost" class="input-field" @input="i.home.buyingCostDirty = true">
+                            </div>
+                            <div>
+                                <label for="input-home-selling-cost" class="input-label"><span class="has-tooltip" tabindex="0">Selling Fee (%)<span class="tooltip">Estate Agent fee (1% - 2%) + VAT.</span></span></label>
+                                <input id="input-home-selling-cost" type="number" x-model.number="i.home.sellingCostPct" class="input-field" step="0.1">
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2 items-end">
+                            <div>
+                                <label for="input-home-overpayment" class="input-label"><span class="has-tooltip" tabindex="0">Overpayment (£/mo)<span class="tooltip">Extra monthly payment to reduce mortgage term.</span></span></label>
+                                <input id="input-home-overpayment" type="text" inputmode="numeric" x-money="i.home.overpayment" class="input-field">
                             </div>
                         </div>
                     </div>
 
                     <!-- Renovations Toggle -->
-                    <button @click="showReno = !showReno" class="text-xs font-bold text-gray-500 flex items-center gap-1 mt-1 focus:outline-none hover:text-gray-700">
+                    <button type="button" @click="showReno = !showReno" class="text-xs font-bold text-gray-500 flex items-center gap-1 mt-1 min-h-[36px] focus:outline-none focus:ring-2 focus:ring-blue-500 rounded hover:text-gray-700" :aria-expanded="showReno.toString()">
                         <span x-text="showReno ? '▼ Hide Renovations & Income' : '▶ Renovations & Lodger Income'"></span>
                     </button>
 
                     <div x-show="showReno" x-collapse class="space-y-3 p-3 bg-gray-50 rounded-lg border border-gray-100">
-                         <div class="grid grid-cols-2 gap-2">
+                         <div class="grid grid-cols-2 gap-2 items-end">
                             <div>
-                                <label class="input-label"><span class="has-tooltip">Reno Cost (£)<span class="tooltip">Increases value to 'Post-Work Value' instantly (Forced Equity).</span></span></label>
-                                <input type="text" inputmode="numeric" x-money="i.home.renoCost" class="input-field">
+                                <label for="input-home-reno-cost" class="input-label"><span class="has-tooltip" tabindex="0">Reno Cost (£)<span class="tooltip">Increases value to 'Post-Work Value' instantly (Forced Equity).</span></span></label>
+                                <input id="input-home-reno-cost" type="text" inputmode="numeric" x-money="i.home.renoCost" class="input-field">
                             </div>
                             <div>
-                                <label class="input-label">Post-Work Value</label>
-                                 <input type="text" inputmode="numeric" x-money="i.home.postWorkValue" class="input-field" @input="i.home.postWorkValueDirty = true">
+                                <label for="input-home-post-work" class="input-label">Post-Work Value</label>
+                                <input id="input-home-post-work" type="text" inputmode="numeric" x-money="i.home.postWorkValue" class="input-field" @input="i.home.postWorkValueDirty = true">
                             </div>
                         </div>
                         
                         <!-- Lodger Sub-Section -->
                         <div class="bg-blue-50 p-3 rounded-lg border border-blue-100">
-                            <div class="flex items-center justify-between mb-2">
-                                 <label class="text-sm font-bold text-blue-900">Have a Lodger?</label>
-                                 <input type="checkbox" x-model="i.home.lodger.active" class="w-4 h-4 text-blue-600">
+                            <div class="flex items-center justify-between mb-2 min-h-[32px]">
+                                 <label for="input-lodger-active" class="text-sm font-bold text-blue-900 cursor-pointer">Have a Lodger?</label>
+                                 <input id="input-lodger-active" type="checkbox" x-model="i.home.lodger.active" class="w-5 h-5 text-blue-600 rounded cursor-pointer">
                             </div>
-                            <div x-show="i.home.lodger.active" class="grid grid-cols-2 gap-2">
-                                <div><label class="text-xs">Income (£/mo)</label><input type="text" inputmode="numeric" x-money="i.home.lodger.income" class="input-field text-sm"></div>
-                                <div><label class="text-xs">Years</label><input type="number" x-model.number="i.home.lodger.years" class="input-field text-sm"></div>
+                            <div x-show="i.home.lodger.active" class="grid grid-cols-2 gap-2 items-end">
+                                <div><label for="input-lodger-income" class="text-xs font-medium text-blue-900">Income (£/mo)</label><input id="input-lodger-income" type="text" inputmode="numeric" x-money="i.home.lodger.income" class="input-field text-sm"></div>
+                                <div><label for="input-lodger-years" class="text-xs font-medium text-blue-900">Years</label><input id="input-lodger-years" type="number" x-model.number="i.home.lodger.years" class="input-field text-sm"></div>
                             </div>
                         </div>
                     </div>
@@ -332,98 +381,104 @@
 
             <!-- SECTION 3: INVESTMENT PROPERTY -->
             <div class="mb-6">
-                <div class="flex items-center justify-between mb-3 cursor-pointer" @click="i.btl.active = !i.btl.active">
-                    <h3 class="font-bold text-slate-800 flex items-center gap-2">
-                        <span class="w-6 h-6 rounded-full flex items-center justify-center text-sm transition-colors" :class="i.btl.active ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-400'">3</span>
+                <div class="flex items-center justify-between mb-3 min-h-[40px]">
+                    <h3 id="heading-btl" class="font-bold text-slate-800 flex items-center gap-2 cursor-pointer" @click="i.btl.active = !i.btl.active">
+                        <span class="w-6 h-6 rounded-full flex items-center justify-center text-sm transition-colors" :class="i.btl.active ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-400'" aria-hidden="true">3</span>
                         Investment (BTL)
                     </h3>
-                    <div class="w-12 h-6 bg-gray-200 rounded-full relative transition-colors" :class="i.btl.active ? 'bg-purple-600' : 'bg-gray-200'">
-                        <div class="w-4 h-4 bg-white rounded-full absolute top-1 left-1 transition-transform" :class="i.btl.active ? 'translate-x-6' : ''"></div>
-                    </div>
+                    <button type="button"
+                            role="switch"
+                            :aria-checked="i.btl.active.toString()"
+                            aria-labelledby="heading-btl"
+                            @click="i.btl.active = !i.btl.active"
+                            class="w-12 h-7 rounded-full relative transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 cursor-pointer shrink-0"
+                            :class="i.btl.active ? 'bg-purple-600' : 'bg-gray-300'">
+                        <span class="w-5 h-5 bg-white rounded-full absolute top-1 left-1 shadow-sm transition-transform block" :class="i.btl.active ? 'translate-x-5' : ''"></span>
+                    </button>
                 </div>
 
-                 <div x-show="i.btl.active" x-collapse class="pl-8 space-y-3" x-data="{ showAdv: false }">
+                 <div x-show="i.btl.active" x-collapse class="pl-2 sm:pl-4 space-y-3" x-data="{ showAdv: false }">
                      <div class="input-group">
-                        <label class="input-label">Price (£)</label>
-                        <input type="text" inputmode="numeric" x-money="i.btl.price" class="input-field">
+                        <label for="input-btl-price" class="input-label">Price (£)</label>
+                        <input id="input-btl-price" type="text" inputmode="numeric" x-money="i.btl.price" class="input-field">
                     </div>
                     <div class="input-group">
-                        <label class="input-label">Deposit (%)</label>
-                        <input type="number" x-model.number="i.btl.depositPct" class="input-field">
+                        <label for="input-btl-deposit-pct" class="input-label">Deposit (%)</label>
+                        <input id="input-btl-deposit-pct" type="number" x-model.number="i.btl.depositPct" class="input-field">
                     </div>
 
-                    <div class="grid grid-cols-2 gap-2">
+                    <div class="grid grid-cols-2 gap-2 items-end">
                         <div>
-                            <label class="input-label">Rent Yield (%)</label>
-                            <input type="number" x-model.number="i.btl.rentYield" class="input-field" step="0.1">
+                            <label for="input-btl-yield" class="input-label">Rent Yield (%)</label>
+                            <input id="input-btl-yield" type="number" x-model.number="i.btl.rentYield" class="input-field" step="0.1">
                         </div>
                         <div>
-                            <label class="input-label">Monthly Rent (£)</label>
-                            <input type="text" inputmode="numeric" x-money="btlRentAmount" class="input-field">
+                            <label for="input-btl-rent-amt" class="input-label">Monthly Rent (£)</label>
+                            <input id="input-btl-rent-amt" type="text" inputmode="numeric" x-money="btlRentAmount" class="input-field">
                         </div>
                     </div>
 
                     <!-- Advanced Toggle -->
-                    <button @click="showAdv = !showAdv" class="text-xs font-bold text-purple-600 flex items-center gap-1 mt-1 focus:outline-none hover:text-purple-800">
+                    <button type="button" @click="showAdv = !showAdv" class="text-xs font-bold text-purple-600 flex items-center gap-1 mt-1 min-h-[36px] focus:outline-none focus:ring-2 focus:ring-purple-500 rounded hover:text-purple-800" :aria-expanded="showAdv.toString()">
                         <span x-text="showAdv ? '▼ Hide Advanced BTL Settings' : '▶ Advanced BTL Settings (Fees, Wrappers)'"></span>
                     </button>
 
                     <div x-show="showAdv" x-collapse class="space-y-3 p-3 bg-purple-50 rounded-lg border border-purple-100">
                          <!-- Mortgage Type -->
                          <div class="bg-white/50 p-2 rounded-lg border border-purple-200">
-                             <label class="text-xs font-bold text-purple-900 block mb-1">Mortgage Strategy</label>
+                             <span class="text-xs font-bold text-purple-900 block mb-1">Mortgage Strategy</span>
                              <div class="flex gap-2">
-                                 <button @click="i.btl.mortgageType = 'interestOnly'" :class="i.btl.mortgageType === 'interestOnly' ? 'bg-purple-600 text-white shadow-sm' : 'bg-white text-purple-600 border border-purple-200'" class="flex-1 py-1.5 rounded text-xs font-medium transition-colors">Interest Only</button>
-                                 <button @click="i.btl.mortgageType = 'repayment'" :class="i.btl.mortgageType === 'repayment' ? 'bg-purple-600 text-white shadow-sm' : 'bg-white text-purple-600 border border-purple-200'" class="flex-1 py-1.5 rounded text-xs font-medium transition-colors">Repayment</button>
+                                 <button type="button" @click="i.btl.mortgageType = 'interestOnly'" :class="i.btl.mortgageType === 'interestOnly' ? 'bg-purple-600 text-white shadow-sm' : 'bg-white text-purple-600 border border-purple-200'" class="flex-1 min-h-[38px] py-1.5 rounded text-xs font-medium transition-colors">Interest Only</button>
+                                 <button type="button" @click="i.btl.mortgageType = 'repayment'" :class="i.btl.mortgageType === 'repayment' ? 'bg-purple-600 text-white shadow-sm' : 'bg-white text-purple-600 border border-purple-200'" class="flex-1 min-h-[38px] py-1.5 rounded text-xs font-medium transition-colors">Repayment</button>
                              </div>
                          </div>
 
-                         <div class="grid grid-cols-2 gap-2">
+                         <div class="grid grid-cols-2 gap-2 items-end">
                             <div>
-                                <label class="input-label"><span class="has-tooltip">Service Chg (£)<span class="tooltip">Annual costs (Ground Rent + Service Charge).</span></span></label>
-                                <input type="text" inputmode="numeric" x-money="i.btl.serviceCharge" class="input-field">
+                                <label for="input-btl-service-charge" class="input-label"><span class="has-tooltip" tabindex="0">Service Chg (£)<span class="tooltip">Annual costs (Ground Rent + Service Charge).</span></span></label>
+                                <input id="input-btl-service-charge" type="text" inputmode="numeric" x-money="i.btl.serviceCharge" class="input-field">
                             </div>
                             <div>
-                                 <label class="input-label"><span class="has-tooltip">Maint (%)<span class="tooltip">Annual repairs (1% rule of thumb).</span></span></label>
-                                 <input type="number" x-model.number="i.btl.repairRate" class="input-field" step="0.1">
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2">
-                            <div>
-                                <label class="input-label"><span class="has-tooltip">Buying Fees (£)<span class="tooltip">Solicitor, Surveyor, Mortgage Fees.</span></span></label>
-                                <input type="text" inputmode="numeric" x-money="i.btl.buyingCost" class="input-field">
-                            </div>
-                            <div>
-                                 <label class="input-label"><span class="has-tooltip">Selling Fee (%)<span class="tooltip">Estate Agent fee + VAT.</span></span></label>
-                                 <input type="number" x-model.number="i.btl.sellingCostPct" class="input-field" step="0.1">
+                                 <label for="input-btl-repair-rate" class="input-label"><span class="has-tooltip" tabindex="0">Maint (%)<span class="tooltip">Annual repairs (1% rule of thumb).</span></span></label>
+                                 <input id="input-btl-repair-rate" type="number" x-model.number="i.btl.repairRate" class="input-field" step="0.1">
                             </div>
                         </div>
-                        <div class="grid grid-cols-2 gap-2">
+                        <div class="grid grid-cols-2 gap-2 items-end">
                             <div>
-                                <label class="input-label">Overpayment (£)</label>
-                                <input type="text" inputmode="numeric" x-money="i.btl.overpayment" class="input-field">
+                                <label for="input-btl-buying-cost" class="input-label"><span class="has-tooltip" tabindex="0">Buying Fees (£)<span class="tooltip">Solicitor, Surveyor, Mortgage Fees.</span></span></label>
+                                <input id="input-btl-buying-cost" type="text" inputmode="numeric" x-money="i.btl.buyingCost" class="input-field">
+                            </div>
+                            <div>
+                                 <label for="input-btl-selling-cost" class="input-label"><span class="has-tooltip" tabindex="0">Selling Fee (%)<span class="tooltip">Estate Agent fee + VAT.</span></span></label>
+                                 <input id="input-btl-selling-cost" type="number" x-model.number="i.btl.sellingCostPct" class="input-field" step="0.1">
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2 items-end">
+                            <div>
+                                <label for="input-btl-overpayment" class="input-label">Overpayment (£)</label>
+                                <input id="input-btl-overpayment" type="text" inputmode="numeric" x-money="i.btl.overpayment" class="input-field">
                             </div>
                         </div>
                         
                         <!-- Wrappers -->
                         <div class="bg-white/50 p-2 rounded-lg border border-purple-200 space-y-2">
-                            <label class="text-xs font-bold text-purple-900 block mb-1">Ownership Wrappers:</label>
-                            <div class="flex items-center justify-between">
-                                <span class="text-sm">Personal Name</span>
-                                <input type="checkbox" x-model="i.btl.wrappers.personal" class="w-4 h-4 text-purple-600">
+                            <span class="text-xs font-bold text-purple-900 block mb-1">Ownership Wrappers:</span>
+                            <div class="flex items-center justify-between min-h-[32px]">
+                                <label for="input-btl-wrap-personal" class="text-sm cursor-pointer">Personal Name</label>
+                                <input id="input-btl-wrap-personal" type="checkbox" x-model="i.btl.wrappers.personal" class="w-5 h-5 text-purple-600 rounded cursor-pointer">
                             </div>
                              <div x-show="i.btl.wrappers.personal" class="pl-2 border-l-2 border-purple-200 mb-2">
-                                <label class="text-xs text-gray-500">Mortgage Rate (%)</label>
-                                <input type="number" x-model.number="i.btl.ratePersonal" class="input-field text-sm p-1 h-8">
+                                <label for="input-btl-rate-personal" class="text-xs text-gray-600">Mortgage Rate (%)</label>
+                                <input id="input-btl-rate-personal" type="number" x-model.number="i.btl.ratePersonal" class="input-field text-sm p-1.5" step="0.1">
                             </div>
                             
-                            <div class="flex items-center justify-between">
-                                <span class="text-sm">Limited Company</span>
-                                <input type="checkbox" x-model="i.btl.wrappers.company" class="w-4 h-4 text-purple-600">
+                            <div class="flex items-center justify-between min-h-[32px]">
+                                <label for="input-btl-wrap-company" class="text-sm cursor-pointer">Limited Company</label>
+                                <input id="input-btl-wrap-company" type="checkbox" x-model="i.btl.wrappers.company" class="w-5 h-5 text-purple-600 rounded cursor-pointer">
                             </div>
                             <div x-show="i.btl.wrappers.company" class="pl-2 border-l-2 border-purple-200">
-                                <label class="text-xs text-gray-500">Mortgage Rate (%)</label>
-                                <input type="number" x-model.number="i.btl.rateCompany" class="input-field text-sm p-1 h-8">
+                                <label for="input-btl-rate-company" class="text-xs text-gray-600">Mortgage Rate (%)</label>
+                                <input id="input-btl-rate-company" type="number" x-model.number="i.btl.rateCompany" class="input-field text-sm p-1.5" step="0.1">
                             </div>
                         </div>
                     </div>
@@ -447,7 +502,24 @@
         </aside>
 
         <!-- Main Content: Outputs -->
-        <main class="flex-1 md:overflow-y-auto p-4 md:p-8 pb-32 md:pb-32 bg-gray-50">
+        <main id="panel-results"
+              class="flex-1 md:overflow-y-auto p-4 md:p-8 pb-24 md:pb-32 bg-gray-50"
+              :class="mobileTab === 'results' ? 'block' : 'hidden md:block'">
+
+            <!-- Non-blocking Strategy Scout CTA Banner (fresh visits only) -->
+            <div x-show="showScoutBanner" x-cloak class="mb-4 bg-white border border-indigo-200 rounded-lg p-3.5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+                <div class="flex items-start gap-2.5">
+                    <span class="text-xl shrink-0" aria-hidden="true">🧭</span>
+                    <div class="text-sm text-slate-700">
+                        <strong class="text-slate-900">New here?</strong>
+                        <span>Let Strategy Scout fill in your numbers in 4 quick steps — or explore the default comparison right away.</span>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" @click="openWizard()" class="min-h-[40px] px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-xs font-semibold transition">Start Guide</button>
+                    <button type="button" @click="dismissScoutBanner()" class="min-h-[40px] px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-md text-xs font-medium transition">Dismiss</button>
+                </div>
+            </div>
 
             <!-- Warnings & Blockers -->
             <div x-show="errors.length > 0" class="mb-4 bg-red-50 border-l-4 border-red-500 p-4 shadow-sm" x-cloak>
@@ -471,8 +543,8 @@
 
             <!-- Narrative Analysis (Expandable) -->
             <div class="mb-8 no-print" x-data="{ expanded: false }">
-                <button @click="expanded = !expanded" class="text-sm font-medium text-indigo-600 hover:text-indigo-800 flex items-center gap-2 transition-colors">
-                    <span :class="expanded ? 'rotate-90' : ''" class="transform transition-transform">▶</span>
+                <button type="button" @click="expanded = !expanded" class="text-sm font-medium text-indigo-600 hover:text-indigo-800 flex items-center gap-2 min-h-[40px] transition-colors" :aria-expanded="expanded.toString()">
+                    <span :class="expanded ? 'rotate-90' : ''" class="transform transition-transform" aria-hidden="true">▶</span>
                     <span x-text="expanded ? 'Hide detailed explanation' : 'Read full analysis (Why did this win?)'"></span>
                 </button>
                 <div x-show="expanded" x-collapse class="mt-4 bg-white p-5 rounded-lg border border-gray-200 shadow-sm" x-html="narrativeHTML"></div>
@@ -493,8 +565,8 @@
 
             <!-- Strategy Glossary -->
             <div class="mb-8 no-print" x-data="{ open: false }">
-                <button @click="open = !open" class="text-xs text-indigo-600 font-semibold hover:text-indigo-800 flex items-center gap-2 focus:outline-none bg-indigo-50 px-3 py-2 rounded-full transition-colors">
-                    <span :class="open ? 'rotate-90' : ''" class="transform transition-transform">▶</span> 
+                <button type="button" @click="open = !open" class="text-xs text-indigo-600 font-semibold hover:text-indigo-800 flex items-center gap-2 min-h-[40px] focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-indigo-50 px-3 py-2 rounded-full transition-colors" :aria-expanded="open.toString()">
+                    <span :class="open ? 'rotate-90' : ''" class="transform transition-transform" aria-hidden="true">▶</span> 
                     <span>Glossary: What do these strategies mean?</span>
                 </button>
                 <div x-show="open" x-collapse class="mt-4 p-4 bg-white rounded border border-gray-200 text-sm text-gray-600 max-w-2xl shadow-sm">
@@ -507,35 +579,91 @@
 
             <!-- 2. Chart Settings -->
             <div class="mb-6 bg-white p-4 rounded-lg shadow border border-gray-100 no-print">
-                <div class="flex flex-col sm:flex-row justify-between items-center mb-4 gap-4">
-                    <h3 class="text-lg font-semibold text-gray-700">Simulation Controls</h3>
-                    <div class="flex flex-wrap gap-4 justify-center">
+                <div class="flex flex-col lg:flex-row justify-between items-center mb-4 gap-3">
+                    <h3 class="text-lg font-semibold text-gray-700 self-start lg:self-center">Simulation Controls</h3>
+                    <div class="flex flex-wrap gap-2.5 sm:gap-3 justify-start sm:justify-center w-full lg:w-auto">
                         <div class="bg-gray-200 p-1 rounded-lg flex text-xs font-medium">
-                            <button @click="valuationMode = 'liquid'" :class="valuationMode === 'liquid' ? 'bg-white shadow text-indigo-700' : 'text-gray-500 hover:text-gray-700'" class="px-3 py-1 rounded transition">💰 Liquid Cash</button>
-                            <button @click="valuationMode = 'gross'" :class="valuationMode === 'gross' ? 'bg-white shadow text-indigo-700' : 'text-gray-500 hover:text-gray-700'" class="px-3 py-1 rounded transition">📄 Gross Equity</button>
+                            <button type="button" @click="valuationMode = 'liquid'" :class="valuationMode === 'liquid' ? 'bg-white shadow text-indigo-700' : 'text-gray-600 hover:text-gray-800'" class="min-h-[36px] px-3 py-1 rounded transition">💰 Liquid Cash</button>
+                            <button type="button" @click="valuationMode = 'gross'" :class="valuationMode === 'gross' ? 'bg-white shadow text-indigo-700' : 'text-gray-600 hover:text-gray-800'" class="min-h-[36px] px-3 py-1 rounded transition">📄 Gross Equity</button>
                         </div>
-                        <button @click="i.settings.inflationAdjusted = !i.settings.inflationAdjusted" 
-                                :class="i.settings.inflationAdjusted ? 'bg-indigo-100 text-indigo-700 border-indigo-200' : 'bg-white text-gray-500 border-gray-200'"
-                                class="border rounded-lg px-3 py-1 text-xs font-medium transition flex items-center gap-1">
+                        <button type="button" @click="i.settings.inflationAdjusted = !i.settings.inflationAdjusted" 
+                                :class="i.settings.inflationAdjusted ? 'bg-indigo-100 text-indigo-700 border-indigo-200' : 'bg-white text-gray-600 border-gray-200'"
+                                class="min-h-[40px] border rounded-lg px-3 py-1 text-xs font-medium transition flex items-center gap-1">
                             <span x-text="i.settings.inflationAdjusted ? '✅' : '⬜'"></span>
                             Real Terms (Inflation Adj.)
                         </button>
                         <div class="bg-white border rounded-lg p-1 flex text-sm shadow-sm">
-                            <template x-for="y in [5, 10, 15, 25, 40]">
-                                <button @click="simYears = y; inspectorYear = y" :class="simYears === y ? 'bg-indigo-100 text-indigo-700 font-medium' : 'text-gray-500 hover:bg-gray-50'" class="px-3 py-1 rounded transition" x-text="y + 'y'"></button>
+                            <template x-for="y in [5, 10, 15, 25, 40]" :key="y">
+                                <button type="button" @click="simYears = y; inspectorYear = y" :class="simYears === y ? 'bg-indigo-100 text-indigo-700 font-semibold' : 'text-gray-500 hover:bg-gray-50'" class="min-h-[36px] min-w-[40px] px-2.5 py-1 rounded transition" x-text="y + 'y'"></button>
                             </template>
                         </div>
                     </div>
                 </div>
 
                 <!-- Crash Toggles -->
-                <div class="flex gap-2 pt-4 border-t border-gray-100">
-                    <button @click="i.settings.stockCrash = !i.settings.stockCrash" :class="i.settings.stockCrash ? 'bg-red-600 text-white ring-2 ring-red-300' : 'bg-white text-red-700 border-red-100'" class="flex-1 px-4 py-2 border rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2">
+                <div class="flex flex-col sm:flex-row gap-2 pt-4 border-t border-gray-100">
+                    <button type="button" @click="i.settings.stockCrash = !i.settings.stockCrash" :class="i.settings.stockCrash ? 'bg-red-600 text-white ring-2 ring-red-300' : 'bg-white text-red-700 border-red-200'" class="flex-1 min-h-[40px] px-4 py-2 border rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2">
                         <span x-show="i.settings.stockCrash">🚫</span> 📉 Stock Crash (-30%)
                     </button>
-                    <button @click="i.settings.propCrash = !i.settings.propCrash" :class="i.settings.propCrash ? 'bg-orange-600 text-white ring-2 ring-orange-300' : 'bg-white text-orange-700 border-orange-100'" class="flex-1 px-4 py-2 border rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2">
+                    <button type="button" @click="i.settings.propCrash = !i.settings.propCrash" :class="i.settings.propCrash ? 'bg-orange-600 text-white ring-2 ring-orange-300' : 'bg-white text-orange-700 border-orange-200'" class="flex-1 min-h-[40px] px-4 py-2 border rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2">
                         <span x-show="i.settings.propCrash">🚫</span> 🏠 Prop Crash (-15%)
                     </button>
+                </div>
+
+                <!-- Scenario Snapshots (A/B Comparison) -->
+                <div class="pt-4 mt-4 border-t border-gray-100 flex flex-col gap-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
+                            <span aria-hidden="true">📌</span>
+                            <span>Scenario Snapshot</span>
+                            <span class="font-normal text-gray-400 hidden sm:inline">— save a baseline to compare changes on the chart</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" x-show="!snapshotSaveOpen" @click="openSnapshotSave()" class="min-h-[38px] px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-md text-xs font-semibold transition">
+                                <span x-text="snapshot ? 'Replace Snapshot' : 'Save Snapshot'">Save Snapshot</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Inline Save Form -->
+                    <form x-show="snapshotSaveOpen" x-cloak @submit.prevent="saveSnapshot()" class="flex flex-col sm:flex-row gap-2">
+                        <label for="input-snapshot-label" class="sr-only">Snapshot name</label>
+                        <input id="input-snapshot-label"
+                               type="text"
+                               maxlength="40"
+                               x-model="snapshotLabelInput"
+                               placeholder="Label (e.g. 10% Deposit, 2026/27)"
+                               class="input-field flex-1 text-sm">
+                        <div class="flex gap-2">
+                            <button type="submit" class="min-h-[40px] px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-xs font-semibold transition">Save</button>
+                            <button type="button" @click="snapshotSaveOpen = false; snapshotLabelInput = ''" class="min-h-[40px] px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-md text-xs font-medium transition">Cancel</button>
+                        </div>
+                    </form>
+
+                    <!-- Active Comparison Strip -->
+                    <template x-if="snapshotComparison">
+                        <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                            <div class="space-y-0.5">
+                                <div class="font-semibold text-slate-800 flex flex-wrap items-center gap-2">
+                                    <span>vs <span x-text="snapshotComparison.label"></span> (<span x-text="snapshotComparison.snapshotStrategyName"></span>)</span>
+                                    <span class="px-2 py-0.5 rounded-full font-bold text-[11px]" :class="snapshotComparison.diffClass" x-text="snapshotComparison.diffFormatted"></span>
+                                </div>
+                                <div class="text-slate-600">
+                                    Year <span x-text="snapshotComparison.year"></span>:
+                                    <strong x-text="formatCurrencyK(snapshotComparison.currentVal)"></strong>
+                                    (<span x-text="snapshotComparison.currentStrategyName"></span>)
+                                    vs
+                                    <strong x-text="formatCurrencyK(snapshotComparison.snapshotVal)"></strong>
+                                    baseline.
+                                    <span x-show="!snapshotComparison.isSameStrategy" class="text-amber-700 font-medium"> (comparing current winner)</span>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <button type="button" @click="loadSnapshot()" class="min-h-[36px] px-3 py-1 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-md font-medium transition">Load</button>
+                                <button type="button" @click="clearSnapshot()" class="min-h-[36px] px-3 py-1 bg-white border border-red-200 hover:bg-red-50 text-red-600 rounded-md font-medium transition">Clear</button>
+                            </div>
+                        </div>
+                    </template>
                 </div>
             </div>
 
@@ -561,29 +689,33 @@
             </div>
 
             <!-- 4. Time Travel Inspector (Scrubber) -->
-            <div class="bg-white p-4 rounded-lg shadow border border-gray-100 mb-12 no-print ring-2 ring-indigo-50">
-                <div class="flex justify-between items-center mb-4">
-                    <h3 class="text-lg font-semibold text-gray-800 flex items-center gap-2">
-                        ⏱️ Time Travel Inspector 
+            <div class="bg-white p-4 sm:p-5 rounded-lg shadow border border-gray-100 mb-12 no-print ring-2 ring-indigo-50">
+                <div class="flex flex-wrap justify-between items-center mb-4 gap-2">
+                    <h3 class="text-lg font-semibold text-gray-800 flex flex-wrap items-center gap-2">
+                        <span>⏱️ Time Travel Inspector</span>
                         <span class="text-xs font-normal text-gray-400 uppercase tracking-tighter">Scrub the chart above</span>
                     </h3>
                     <span class="text-2xl font-bold text-indigo-600" x-text="`Year ${inspectorYear}`"></span>
                 </div>
-                <input type="range" min="1" :max="simYears" x-model.number="inspectorYear" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-indigo-600 mb-6">
-                <div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+                <label for="input-inspector-year" class="sr-only">Inspect year</label>
+                <input id="input-inspector-year" type="range" min="1" :max="simYears" x-model.number="inspectorYear" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-indigo-600 mb-6">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     <template x-for="s in inspectorData" :key="s.code">
-                        <div class="p-3 rounded border-l-4 shadow-sm transition-all duration-200" :class="s.highlightClass">
-                            <div class="flex items-center mb-2">
-                                <div class="text-xs font-bold text-gray-500 uppercase truncate pr-2" x-text="s.name"></div>
-                                <span x-show="s.badge" class="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full" :class="s.badgeClass" x-text="s.badge"></span>
+                        <div class="p-4 rounded-lg border-l-4 shadow-sm transition-all duration-200" :class="s.highlightClass" :style="`border-left-color: ${s.accentColor}`">
+                            <div class="flex items-center justify-between gap-2 mb-2">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="`background-color: ${s.accentColor}`" aria-hidden="true"></span>
+                                    <span class="text-xs font-bold text-gray-700 uppercase tracking-wide" x-text="s.name"></span>
+                                </div>
+                                <span x-show="s.badge" class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full" :class="s.badgeClass" x-text="s.badge"></span>
                             </div>
-                            <div class="text-xl font-bold text-gray-800" x-text="formatCurrencyK(s.nw)"></div>
-                            <div class="text-xs text-gray-500 mt-2 space-y-1 border-t border-black/5 pt-2">
-                                <div class="flex justify-between"><span>💵 Cash:</span><span x-text="formatCurrencyK(s.liq)"></span></div>
-                                <div class="flex justify-between"><span x-text="s.equityLabel"></span><span x-text="formatCurrencyK(s.equityVal)"></span></div>
-                                <div class="flex justify-between text-red-400" title="Cumulative Interest Paid"><span>📉 Interest:</span><span x-text="formatCurrencyK(s.int)"></span></div>
-                                <div x-show="s.shortfall >= 1" class="flex justify-between text-amber-700 font-medium" title="Active unfunded monthly deficit after liquid assets hit £0 (repaid by future surpluses)"><span>⚠️ Shortfall:</span><span x-text="`-${formatShortfall(s.shortfall)}`"></span></div>
-                                <div x-show="s.coShortfall >= 1" class="flex justify-between text-amber-700 font-medium" title="Cumulative Ltd Co cashflow deficit requiring director cash injection"><span>⚠️ Co. Deficit:</span><span x-text="`-${formatShortfall(s.coShortfall)}`"></span></div>
+                            <div class="text-2xl font-bold text-gray-900" x-text="formatCurrencyK(s.nw)"></div>
+                            <div class="text-xs text-gray-600 mt-2.5 space-y-1.5 border-t border-black/5 pt-2.5">
+                                <div class="flex justify-between gap-2"><span>💵 Cash:</span><span class="font-medium text-gray-800" x-text="formatCurrencyK(s.liq)"></span></div>
+                                <div class="flex justify-between gap-2"><span x-text="s.equityLabel"></span><span class="font-medium text-gray-800" x-text="formatCurrencyK(s.equityVal)"></span></div>
+                                <div class="flex justify-between gap-2 text-red-500" title="Cumulative Interest Paid"><span>📉 Interest:</span><span class="font-medium" x-text="formatCurrencyK(s.int)"></span></div>
+                                <div x-show="s.shortfall >= 1" class="flex justify-between gap-2 text-amber-700 font-medium" title="Active unfunded monthly deficit after liquid assets hit £0 (repaid by future surpluses)"><span>⚠️ Shortfall:</span><span x-text="`-${formatShortfall(s.shortfall)}`"></span></div>
+                                <div x-show="s.coShortfall >= 1" class="flex justify-between gap-2 text-amber-700 font-medium" title="Cumulative Ltd Co cashflow deficit requiring director cash injection"><span>⚠️ Co. Deficit:</span><span x-text="`-${formatShortfall(s.coShortfall)}`"></span></div>
                             </div>
                         </div>
                     </template>
@@ -601,66 +733,70 @@
 
             <!-- 5.5. Sensitivity Heatmap -->
             <template x-if="matrix && i.home.active && results && results.possibleB">
-            <div class="bg-white p-6 rounded-lg shadow-lg border border-gray-200 mb-12 no-print">
-                <div class="mb-6">
-                    <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
-                        🛡️ Strategy Stress Test <span class="text-indigo-600" x-text="`(Year ${simYears})`"></span>
+            <div class="bg-white p-4 sm:p-6 rounded-lg shadow-lg border border-gray-200 mb-12 no-print">
+                <div class="mb-4">
+                    <h3 class="text-lg font-bold text-slate-800 flex flex-wrap items-center gap-2">
+                        <span>🛡️ Strategy Stress Test</span>
+                        <span class="text-indigo-600" x-text="`(Year ${simYears})`"></span>
                     </h3>
                     <p class="text-sm text-slate-500 mt-1">Net Worth difference between <strong>Buying</strong> and <strong>Renting</strong>. Green means Buying is wealthier.</p>
                 </div>
 
-                <div class="flex flex-col items-center">
-                    <!-- Matrix Grid -->
-                    <div class="relative inline-block border-l-2 border-b-2 border-slate-300 pb-2 pl-2">
-                        <!-- Y-Axis Label (Vertical) -->
-                        <div class="absolute -left-12 top-1/2 -translate-y-1/2 -rotate-90 text-xs font-bold text-slate-600 uppercase tracking-widest whitespace-nowrap">
-                            Mortgage Rate %
-                        </div>
+                <div class="w-full overflow-x-auto pb-2">
+                    <div class="min-w-max mx-auto flex flex-col items-center px-2 py-3">
+                        <div class="flex items-center gap-2 sm:gap-3">
+                            <!-- Y-Axis Label (Vertical, in its own flex column so it never overlaps) -->
+                            <div class="axis-label-vertical text-[11px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest whitespace-nowrap shrink-0 select-none">
+                                Mortgage Rate %
+                            </div>
 
-                        <!-- Grid -->
-                        <div class="grid grid-cols-6 gap-1">
-                            <!-- Header Corner -->
-                            <div class="w-12 h-8 flex items-center justify-center text-[10px] text-slate-400 font-bold">RATE \ GROW</div>
-                            
-                            <!-- X-Axis Labels (Top) -->
-                            <template x-for="label in matrix.xLabels">
-                                <div class="w-16 md:w-24 h-8 flex items-center justify-center text-[10px] font-bold text-slate-500" x-text="label"></div>
-                            </template>
-
-                            <!-- Rows -->
-                            <template x-for="(row, rIdx) in matrix.rows">
-                                <div class="contents">
-                                    <!-- Y-Axis Label (Left) -->
-                                    <div class="w-12 h-12 md:h-16 flex items-center justify-end pr-2 text-[10px] font-bold text-slate-500" x-text="matrix.yLabels[rIdx]"></div>
+                            <!-- Matrix Grid with padding so center ring-4 never clips -->
+                            <div class="border-l-2 border-b-2 border-slate-300 p-2">
+                                <div class="grid grid-cols-6 gap-1.5">
+                                    <!-- Header Corner -->
+                                    <div class="w-12 sm:w-14 h-8 flex items-center justify-center text-[10px] text-slate-400 font-bold leading-tight text-center">RATE \ GROW</div>
                                     
-                                    <!-- Cells -->
-                                    <template x-for="cell in row">
-                                        <div class="w-16 md:w-24 h-12 md:h-16 flex flex-col items-center justify-center rounded text-[10px] md:text-xs font-bold transition-transform hover:scale-105"
-                                             :class="{
-                                                'bg-green-500 text-white': cell.val > 100000,
-                                                'bg-green-400 text-white': cell.val > 50000 && cell.val <= 100000,
-                                                'bg-green-200 text-green-800': cell.val > 0 && cell.val <= 50000,
-                                                'bg-red-200 text-red-800': cell.val <= 0 && cell.val > -50000,
-                                                'bg-red-400 text-white': cell.val <= -50000 && cell.val > -100000,
-                                                'bg-red-500 text-white': cell.val <= -100000,
-                                                'ring-4 ring-slate-800 z-10': cell.isCenter
-                                             }">
-                                            <span x-text="cell.winner"></span>
-                                            <span class="opacity-80 mt-0.5" x-text="`£${Math.round(Math.abs(cell.val)/1000)}k`"></span>
+                                    <!-- X-Axis Labels (Top) -->
+                                    <template x-for="label in matrix.xLabels" :key="label">
+                                        <div class="w-16 md:w-24 h-8 flex items-center justify-center text-[10px] font-bold text-slate-500" x-text="label"></div>
+                                    </template>
+
+                                    <!-- Rows -->
+                                    <template x-for="(row, rIdx) in matrix.rows" :key="rIdx">
+                                        <div class="contents">
+                                            <!-- Y-Axis Label (Left) -->
+                                            <div class="w-12 sm:w-14 h-12 md:h-16 flex items-center justify-end pr-2 text-[10px] font-bold text-slate-500" x-text="matrix.yLabels[rIdx]"></div>
+                                            
+                                            <!-- Cells -->
+                                            <template x-for="(cell, cIdx) in row" :key="`${rIdx}-${cIdx}`">
+                                                <div class="w-16 md:w-24 h-12 md:h-16 flex flex-col items-center justify-center rounded text-[10px] md:text-xs font-bold transition-transform hover:scale-105 relative"
+                                                     :class="{
+                                                        'bg-green-500 text-white': cell.val > 100000,
+                                                        'bg-green-400 text-white': cell.val > 50000 && cell.val <= 100000,
+                                                        'bg-green-200 text-green-800': cell.val > 0 && cell.val <= 50000,
+                                                        'bg-red-200 text-red-800': cell.val <= 0 && cell.val > -50000,
+                                                        'bg-red-400 text-white': cell.val <= -50000 && cell.val > -100000,
+                                                        'bg-red-500 text-white': cell.val <= -100000,
+                                                        'ring-4 ring-slate-800 z-10': cell.isCenter
+                                                     }">
+                                                    <span x-text="cell.winner"></span>
+                                                    <span class="opacity-85 mt-0.5" x-text="`£${Math.round(Math.abs(cell.val)/1000)}k`"></span>
+                                                </div>
+                                            </template>
                                         </div>
                                     </template>
                                 </div>
-                            </template>
+                            </div>
                         </div>
-                        
+
                         <!-- X-Axis Label (Bottom) -->
-                        <div class="mt-4 text-center text-xs font-bold text-slate-600 uppercase tracking-widest">
+                        <div class="mt-3 text-center text-[11px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest">
                             Annual Property Growth %
                         </div>
                     </div>
                 </div>
 
-                <div class="mt-8 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-500 bg-slate-50 p-4 rounded border border-slate-100">
+                <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-500 bg-slate-50 p-4 rounded border border-slate-100">
                     <div class="flex gap-2">
                         <span class="text-slate-800 font-bold">🎯 Center:</span>
                         <span>Highlighted cell matches your current assumptions.</span>
@@ -757,29 +893,32 @@
                     <span x-text="taxConfig ? `Property Income (${Math.round(taxConfig.bands.basic.propertyIncome*100)}%/${Math.round(taxConfig.bands.higher.propertyIncome*100)}%/${Math.round(taxConfig.bands.additional.propertyIncome*100)}%)` : 'Property Income (20%/40%/45%)'">Property Income (20%/40%/45%)</span> &bull; <span x-text="taxConfig ? `CGT (${Math.round(taxConfig.bands.basic.cgt*100)}%/${Math.round(taxConfig.bands.higher.cgt*100)}%)` : 'CGT (18%/24%)'">CGT (18%/24%)</span> &bull; <span x-text="taxConfig ? `Dividend Tax (${(taxConfig.bands.basic.div*100).toFixed(2)}%/${(taxConfig.bands.higher.div*100).toFixed(2)}%/${(taxConfig.bands.additional.div*100).toFixed(2)}%)` : 'Dividend Tax (10.75%/35.75%/39.35%)'">Dividend Tax (10.75%/35.75%/39.35%)</span> &bull; <span x-text="taxConfig ? `Corp Tax (${Math.round(taxConfig.corpTax.smallRate*100)}%–${Math.round(taxConfig.corpTax.mainRate*100)}%)` : 'Corp Tax (19%–25%)'">Corp Tax (19%–25%)</span>
                 </p>
                 <p class="mt-3 text-[10px] opacity-75">
-                    <span x-text="taxConfig ? `Tax rules active: ${taxConfig.taxYear} (supports 2026/27 & 2027/28, v2026.3.1).` : 'Tax rules updated for 2026/27 & 2027/28 (v2026.3.1).'">Tax rules updated for 2026/27 &amp; 2027/28 (v2026.3.1).</span> <strong>Not financial advice.</strong><br>
-                    Last updated: <span id="last-updated-timestamp">2027-01-02 01:05:51 UTC</span>
+                    <span x-text="taxConfig ? `Tax rules active: ${taxConfig.taxYear} (supports 2026/27 & 2027/28, v2026.4.0).` : 'Tax rules updated for 2026/27 & 2027/28 (v2026.4.0).'">Tax rules updated for 2026/27 &amp; 2027/28 (v2026.4.0).</span> <strong>Not financial advice.</strong><br>
+                    Last updated: <span id="last-updated-timestamp">2027-01-02 09:13:29 UTC</span>
                 </p>
             </footer>
         </main>
     </div>
 
-    <div class="md:hidden fixed bottom-0 left-0 right-0 z-50 transition-transform duration-300 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)]"
-         x-show="miniResult && !inputFocused"
+    <!-- Mobile Sticky Verdict Bar (shown only while editing on Inputs tab) -->
+    <div class="md:hidden fixed bottom-0 left-0 right-0 z-40 transition-transform duration-300 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)] no-print"
+         x-show="mobileTab === 'inputs' && miniResult && !inputFocused"
+         x-cloak
          x-transition:enter="translate-y-full"
          x-transition:enter-end="translate-y-0"
          x-transition:leave="translate-y-0"
          x-transition:leave-end="translate-y-full"
          :class="miniResult ? miniResult.colorClass : 'bg-slate-800'">
          
-        <div class="flex justify-between items-center px-6 py-3 cursor-pointer" 
-             @click="scrollToCharts()">
+        <button type="button"
+                class="w-full flex justify-between items-center px-6 py-3 cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-white"
+                @click="scrollToCharts()">
             
             <!-- Left: Winner Identity -->
             <div class="flex flex-col">
-                <span class="text-[10px] uppercase tracking-wider opacity-80 text-white font-bold mb-0.5">Verdict</span>
+                <span class="text-[10px] uppercase tracking-wider opacity-85 text-white font-bold mb-0.5">Verdict — Tap to view Results</span>
                 <span class="font-bold text-white text-lg flex items-center gap-2">
-                    <span x-text="miniResult ? miniResult.icon : ''"></span>
+                    <span x-text="miniResult ? miniResult.icon : ''" aria-hidden="true"></span>
                     <span x-text="miniResult ? miniResult.winnerName : ''"></span>
                 </span>
             </div>
@@ -787,11 +926,290 @@
             <!-- Right: The Gain -->
             <div class="text-right">
                 <div class="text-2xl font-black text-white tracking-tight" x-text="miniResult ? (miniResult.diffPrefix ?? '+') + miniResult.diffValue : ''"></div>
-                <span class="text-[10px] opacity-80 text-white block font-medium uppercase tracking-wide" x-text="miniResult && miniResult.diffLabel ? miniResult.diffLabel : 'wealthier'">wealthier</span>
+                <span class="text-[10px] opacity-85 text-white block font-medium uppercase tracking-wide" x-text="miniResult && miniResult.diffLabel ? miniResult.diffLabel : 'wealthier'">wealthier</span>
             </div>
-        </div>
+        </button>
         <!-- Safe Area Spacer for iPhone X+ -->
         <div class="h-[env(safe-area-inset-bottom)] bg-inherit"></div>
+    </div>
+
+    <!-- Strategy Scout Onboarding Wizard Modal (Opt-in, Non-blocking) -->
+    <div id="wizard-dialog"
+         x-show="wizardOpen"
+         x-cloak
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm no-print"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="wizard-title"
+         @keydown.tab="trapWizardFocus($event)"
+         @click.self="closeWizard()">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <!-- Modal Header -->
+            <div class="px-5 py-4 border-b border-gray-200 flex items-center justify-between gap-3 bg-indigo-50/60">
+                <div>
+                    <h2 id="wizard-title" class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <span aria-hidden="true">🧭</span>
+                        <span>Strategy Scout</span>
+                    </h2>
+                    <p class="text-xs text-slate-600 font-medium" x-text="`Step ${wizardStep} of 4`">Step 1 of 4</p>
+                </div>
+                <button id="wizard-close-btn"
+                        type="button"
+                        @click="closeWizard()"
+                        aria-label="Close Strategy Scout"
+                        class="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-500 hover:bg-white hover:text-slate-800 transition focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <svg class="w-5 h-5" aria-hidden="true"><use href="#icon-x"></use></svg>
+                </button>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="h-1.5 bg-gray-100 w-full">
+                <div class="h-full bg-indigo-600 transition-all duration-300" :style="`width: ${wizardStep * 25}%`"></div>
+            </div>
+
+            <!-- Modal Body -->
+            <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                <!-- Step 1: Basics -->
+                <div x-show="wizardStep === 1" class="space-y-4">
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900">Start with your baseline</h3>
+                        <p class="text-sm text-slate-600 mt-1">We compare every property option against renting and investing your spare cash.</p>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="wiz-rent" class="input-label">Current Rent (£/mo)</label>
+                            <input id="wiz-rent" type="number" min="0" step="50" x-model.number="wizard.rentCurrent" class="input-field min-h-[44px]">
+                        </div>
+                        <div>
+                            <label for="wiz-savings" class="input-label">Monthly Savings (£/mo)</label>
+                            <input id="wiz-savings" type="number" min="0" step="50" x-model.number="wizard.monthlySavings" class="input-field min-h-[44px]">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="wiz-liquid" class="input-label">Cash &amp; Investments (£)</label>
+                            <input id="wiz-liquid" type="number" min="0" step="1000" x-model.number="wizard.liquidAssets" class="input-field min-h-[44px]">
+                        </div>
+                        <div>
+                            <label for="wiz-isa" class="input-label">Amount in ISA (£, optional)</label>
+                            <input id="wiz-isa" type="number" min="0" step="1000" x-model.number="wizard.isaBalance" class="input-field min-h-[44px]">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 2: Main Home -->
+                <div x-show="wizardStep === 2" class="space-y-4">
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900">Are you looking to buy a home to live in?</h3>
+                        <p class="text-sm text-slate-600 mt-1">You can compare renting against buying a main home (and optionally renting out a spare room).</p>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button type="button"
+                                :aria-pressed="Boolean(wizard.buyHome).toString()"
+                                @click="wizard.buyHome = true"
+                                class="min-h-[48px] px-4 py-2.5 rounded-lg border-2 text-sm font-semibold transition"
+                                :class="wizard.buyHome ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                            Yes, compare buying
+                        </button>
+                        <button type="button"
+                                :aria-pressed="(!wizard.buyHome).toString()"
+                                @click="wizard.buyHome = false"
+                                class="min-h-[48px] px-4 py-2.5 rounded-lg border-2 text-sm font-semibold transition"
+                                :class="!wizard.buyHome ? 'border-slate-700 bg-slate-100 text-slate-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                            No, keep renting
+                        </button>
+                    </div>
+                    <div x-show="wizard.buyHome" class="space-y-3 pt-2 border-t border-gray-100">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label for="wiz-home-price" class="input-label">Target Property Price (£)</label>
+                                <input id="wiz-home-price" type="number" min="0" step="5000" x-model.number="wizard.homePrice" class="input-field min-h-[44px]">
+                            </div>
+                            <div>
+                                <label for="wiz-home-deposit" class="input-label">Deposit (%)</label>
+                                <input id="wiz-home-deposit" type="number" min="0" max="100" step="1" x-model.number="wizard.homeDepositPct" class="input-field min-h-[44px]">
+                            </div>
+                        </div>
+                        <label for="wiz-ftb" class="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 cursor-pointer min-h-[48px]">
+                            <span class="text-sm font-medium text-slate-800">First-time buyer? (Stamp Duty relief)</span>
+                            <input id="wiz-ftb" type="checkbox" x-model="wizard.isFTB" class="w-5 h-5 accent-blue-600 rounded">
+                        </label>
+                        <div class="p-3 bg-emerald-50/70 rounded-lg border border-emerald-200 space-y-2">
+                            <label for="wiz-lodger" class="flex items-center justify-between cursor-pointer min-h-[40px]">
+                                <span class="text-sm font-medium text-emerald-950">Consider renting a spare room (Lodger)?</span>
+                                <input id="wiz-lodger" type="checkbox" x-model="wizard.hasLodger" class="w-5 h-5 accent-emerald-600 rounded">
+                            </label>
+                            <p class="text-xs text-emerald-800">Up to £7,500/year (£625/mo) is tax-free under UK rules.</p>
+                            <div x-show="wizard.hasLodger">
+                                <label for="wiz-lodger-income" class="input-label text-xs text-emerald-900">Expected monthly rent (£/mo)</label>
+                                <input id="wiz-lodger-income" type="number" min="0" step="25" x-model.number="wizard.lodgerIncome" class="input-field min-h-[44px] bg-white">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 3: Investment Property (BTL) -->
+                <div x-show="wizardStep === 3" class="space-y-4">
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900">Interested in Buy-to-Let property investment?</h3>
+                        <p class="text-sm text-slate-600 mt-1">We can show you how a rental property compares alongside investing in stocks.</p>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button"
+                                :aria-pressed="(wizard.btlInterest === 'yes').toString()"
+                                @click="wizard.btlInterest = 'yes'"
+                                class="min-h-[48px] px-3 py-2 rounded-lg border-2 text-sm font-semibold transition"
+                                :class="wizard.btlInterest === 'yes' ? 'border-purple-600 bg-purple-50 text-purple-800' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                            Yes
+                        </button>
+                        <button type="button"
+                                :aria-pressed="(wizard.btlInterest === 'maybe').toString()"
+                                @click="wizard.btlInterest = 'maybe'"
+                                class="min-h-[48px] px-3 py-2 rounded-lg border-2 text-sm font-semibold transition"
+                                :class="wizard.btlInterest === 'maybe' ? 'border-purple-600 bg-purple-50 text-purple-800' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                            Maybe
+                        </button>
+                        <button type="button"
+                                :aria-pressed="(wizard.btlInterest === 'no').toString()"
+                                @click="wizard.btlInterest = 'no'"
+                                class="min-h-[48px] px-3 py-2 rounded-lg border-2 text-sm font-semibold transition"
+                                :class="wizard.btlInterest === 'no' ? 'border-slate-700 bg-slate-100 text-slate-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                            No
+                        </button>
+                    </div>
+                    <div x-show="wizard.btlInterest === 'yes' || wizard.btlInterest === 'maybe'" class="space-y-3 pt-2 border-t border-gray-100">
+                        <div>
+                            <span class="input-label">Would you buy personally or through a Limited Company?</span>
+                            <div class="grid grid-cols-1 gap-2 mt-1">
+                                <button type="button"
+                                        :aria-pressed="(wizard.btlWrapper === 'both').toString()"
+                                        @click="wizard.btlWrapper = 'both'"
+                                        class="min-h-[46px] px-3.5 py-2 rounded-lg border-2 text-left text-sm font-medium transition flex items-center justify-between"
+                                        :class="wizard.btlWrapper === 'both' ? 'border-purple-600 bg-purple-50 text-purple-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                                    <span>I don't know / Compare Both</span>
+                                    <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-purple-200 text-purple-800">Recommended</span>
+                                </button>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <button type="button"
+                                            :aria-pressed="(wizard.btlWrapper === 'personal').toString()"
+                                            @click="wizard.btlWrapper = 'personal'"
+                                            class="min-h-[46px] px-3 py-2 rounded-lg border-2 text-sm font-medium transition"
+                                            :class="wizard.btlWrapper === 'personal' ? 'border-orange-500 bg-orange-50 text-orange-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                                        Personal Name
+                                    </button>
+                                    <button type="button"
+                                            :aria-pressed="(wizard.btlWrapper === 'company').toString()"
+                                            @click="wizard.btlWrapper = 'company'"
+                                            class="min-h-[46px] px-3 py-2 rounded-lg border-2 text-sm font-medium transition"
+                                            :class="wizard.btlWrapper === 'company' ? 'border-violet-600 bg-violet-50 text-violet-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                                        Ltd Company
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label for="wiz-btl-price" class="input-label">BTL Price (£)</label>
+                                <input id="wiz-btl-price" type="number" min="0" step="5000" x-model.number="wizard.btlPrice" class="input-field min-h-[44px]">
+                            </div>
+                            <div>
+                                <label for="wiz-btl-deposit" class="input-label">BTL Deposit (%)</label>
+                                <input id="wiz-btl-deposit" type="number" min="0" max="100" step="1" x-model.number="wizard.btlDepositPct" class="input-field min-h-[44px]">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 4: Market Assumptions & Tax -->
+                <div x-show="wizardStep === 4" class="space-y-4">
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900">How do you expect the market to perform?</h3>
+                        <p class="text-sm text-slate-600 mt-1">You can always tweak these assumptions later in the sidebar.</p>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button type="button"
+                                :aria-pressed="(wizard.marketMode === 'averages').toString()"
+                                @click="setWizardMarketMode('averages')"
+                                class="min-h-[54px] px-3.5 py-2.5 rounded-lg border-2 text-left transition"
+                                :class="wizard.marketMode === 'averages' ? 'border-indigo-600 bg-indigo-50 text-indigo-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                            <div class="text-sm font-semibold">Use UK Averages</div>
+                            <div class="text-xs opacity-80">Stocks 7% · Prop 3% · Infl 3%</div>
+                        </button>
+                        <button type="button"
+                                :aria-pressed="(wizard.marketMode === 'custom').toString()"
+                                @click="setWizardMarketMode('custom')"
+                                class="min-h-[54px] px-3.5 py-2.5 rounded-lg border-2 text-left transition"
+                                :class="wizard.marketMode === 'custom' ? 'border-indigo-600 bg-indigo-50 text-indigo-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'">
+                            <div class="text-sm font-semibold">I have my own views</div>
+                            <div class="text-xs opacity-80">Set custom growth rates</div>
+                        </button>
+                    </div>
+                    <div x-show="wizard.marketMode === 'custom'" class="grid grid-cols-2 gap-3 p-3 bg-gray-50 rounded-lg border border-gray-200">
+                        <div>
+                            <label for="wiz-stock-growth" class="input-label text-xs">Stock Growth (%)</label>
+                            <input id="wiz-stock-growth" type="number" step="0.1" x-model.number="wizard.stockGrowth" class="input-field min-h-[42px] bg-white">
+                        </div>
+                        <div>
+                            <label for="wiz-prop-growth" class="input-label text-xs">Property Growth (%)</label>
+                            <input id="wiz-prop-growth" type="number" step="0.1" x-model.number="wizard.propertyGrowth" class="input-field min-h-[42px] bg-white">
+                        </div>
+                        <div>
+                            <label for="wiz-rent-infl" class="input-label text-xs">Rent Inflation (%)</label>
+                            <input id="wiz-rent-infl" type="number" step="0.1" x-model.number="wizard.rentInflation" class="input-field min-h-[42px] bg-white">
+                        </div>
+                        <div>
+                            <label for="wiz-budget-growth" class="input-label text-xs">Budget Growth (%)</label>
+                            <input id="wiz-budget-growth" type="number" step="0.1" min="0" x-model.number="wizard.budgetGrowth" class="input-field min-h-[42px] bg-white">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-100">
+                        <div>
+                            <label for="wiz-tax-band" class="input-label">Income Tax Band</label>
+                            <select id="wiz-tax-band" x-model="wizard.taxBand" class="input-field min-h-[44px] bg-white">
+                                <option value="basic">Basic Rate (20%)</option>
+                                <option value="higher">Higher Rate (40%)</option>
+                                <option value="additional">Additional Rate (45%)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="wiz-tax-year" class="input-label">Tax Regime</label>
+                            <select id="wiz-tax-year" x-model="wizard.taxYear" class="input-field min-h-[44px] bg-white">
+                                <option value="2026/27">2026/27 (Current)</option>
+                                <option value="2027/28">2027/28 (Budget 2026)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Modal Footer -->
+            <div class="px-5 py-4 border-t border-gray-200 bg-gray-50 flex items-center justify-between gap-3">
+                <button type="button"
+                        x-show="wizardStep > 1"
+                        @click="wizardBack()"
+                        class="min-h-[44px] px-4 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 text-sm font-medium hover:bg-gray-100 transition">
+                    ← Back
+                </button>
+                <button type="button"
+                        x-show="wizardStep === 1"
+                        @click="closeWizard()"
+                        class="min-h-[44px] px-3 py-2 text-gray-500 hover:text-gray-800 text-sm font-medium transition">
+                    Skip for now
+                </button>
+                <button type="button"
+                        x-show="wizardStep < 4"
+                        @click="wizardNext()"
+                        class="ml-auto min-h-[44px] px-6 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition">
+                    Next →
+                </button>
+                <button type="button"
+                        x-show="wizardStep === 4"
+                        @click="completeWizard()"
+                        class="ml-auto min-h-[44px] px-6 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition">
+                    See My Results ✓
+                </button>
+            </div>
+        </div>
     </div>
 
     <svg style="display: none;">
@@ -800,8 +1218,8 @@
         <symbol id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></symbol>
         <symbol id="icon-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></symbol>
     </svg>
-    <script src="engine.js?v=2026.3.1"></script>
-    <script src="audit.js?v=2026.3.1"></script>
-    <script src="app.js?v=2026.3.1"></script>
+    <script src="engine.js?v=2026.4.0"></script>
+    <script src="audit.js?v=2026.4.0"></script>
+    <script src="app.js?v=2026.4.0"></script>
 </body>
 </html>

@@ -80,8 +80,8 @@ This is a financial tool. A math error is worse than a crash.
 
 ## 🚧 Active Development Context
 
-*   **Completed:** Phase 1 (P0 bugfixes & UK 2026/27 tax alignment, PR #1 merged as `5326c57`) and Phase 2 (Model Realism & Engineering Hygiene, PR #2 merged as `426b628`).
-*   **Current Focus:** Post-merge review polish (`fix/phase2-post-merge-fixes`) ahead of Phase 3 (UX, mobile layout, heatmap & accessibility polish).
+*   **Completed:** Phase 1 (P0 bugfixes & UK 2026/27 tax alignment, PR #1 merged as `5326c57`), Phase 2 (Model Realism & Engineering Hygiene, PR #2 merged as `426b628`), and post-merge review polish (`v2026.3.1`, PR #3 merged as `0d19017`).
+*   **Current Focus:** Phase 3 (`feat/phase3-ux-mobile-wizard-snapshots`, `v2026.4.0`): mobile `Results | Inputs` tabs, sidebar/inspector/heatmap/accessibility polish, opt-in Strategy Scout wizard, and Scenario Snapshots A/B overlay.
 *   **Source of Truth:** For active development tasks and roadmap, refer to `conductor/tracks.md`, `conductor/plan.md`, and the project audit/context artifacts.
 
 ---

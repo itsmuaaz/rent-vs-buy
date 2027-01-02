@@ -28,6 +28,9 @@ Most calculators just compare "Mortgage vs Rent". This tool goes deeper, modelin
     *   UK marginal Corporation Tax for Ltd Companies (19% up to £50k, 26.5% marginal relief £50k–£250k, 25% above £250k).
 *   **Real-World Cashflow & Growth:** Optional annual budget/wage growth (defaults to 3% matching rent inflation), exact effective APY stock compounding, and explicit warnings if a strategy runs out of liquid cash to cover monthly costs.
 *   **Stress Testing:** One-click simulation of market crashes (Stock Market -30% or Property Market -15%) to see if your strategy survives a recession.
+*   **Strategy Scout (Guided Setup):** Optional 4-step wizard that sets up your baseline, main home, lodger, Buy-to-Let wrapper comparison, and market assumptions in plain English.
+*   **Scenario Snapshots:** Save a baseline snapshot and overlay a dashed comparison line on the wealth chart with a live delta readout as you adjust inputs.
+*   **Mobile-First Tabs:** Switch between Results and Inputs with a single tap on narrow screens, with a sticky verdict bar while editing inputs.
 
 ---
 

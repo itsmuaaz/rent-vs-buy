@@ -496,3 +496,152 @@ describe('Phase 2 UI & Audit Tests', () => {
         expect(app.getProof(cgtItem)).toContain('BTL acquisition cost basis includes purchase price, buying fees, and SDLT');
     });
 });
+
+describe('Post-Merge Review UI & Audit Fixes', () => {
+    let app;
+
+    beforeEach(() => {
+        global.window.location = { href: 'https://example.com/', search: '', toString: () => 'https://example.com/' };
+        global.window.history = { replaceState: jest.fn() };
+        app = calculatorLogic();
+        app.$watch = jest.fn();
+        app.updateCharts = jest.fn();
+        app.calculateMatrixDebounced = jest.fn();
+    });
+
+    test('H3 & Digital Nomad: unaffordable BTL avoids £Infinityk and sole Rent uses neutral copy', () => {
+        // Default £45k liquid assets, Home OFF, BTL ON (needs £65k)
+        app.i.home.active = false;
+        app.i.btl.active = true;
+        app.calculate();
+        expect(app.headlineHTML).toContain('Renting is the only option');
+        expect(app.headlineHTML).not.toContain('Infinity');
+
+        // Digital Nomad (both Home & BTL OFF)
+        app.applyPreset('nomad');
+        app.calculate();
+        expect(app.headlineHTML).toContain('Rent & Invest Projection');
+        expect(app.headlineHTML).not.toContain('wealthier than buying');
+        expect(app.miniResult.diffPrefix).toBe('');
+        expect(app.miniResult.diffLabel).toBe('Year 10 net worth');
+    });
+
+    test('M1: negative currency formatting avoids £-0k and £-X across app.js and audit.js', () => {
+        expect(app.formatCurrencyK(-200)).toBe('£0k');
+        expect(app.formatCurrencyK(-1933000)).toBe('-£1,933k');
+        expect(app.formatCurrency(-62)).toBe('-£62');
+        expect(app.formatCurrency(-0.2)).toBe('£0');
+
+        // 40y Rent shortfall formats tableData and narrativeHTML with -£
+        app.i.home.active = false;
+        app.i.personal.liquidAssets = 5000;
+        app.i.personal.isaBalance = 0;
+        app.i.personal.monthlySavings = 0;
+        app.i.personal.rent.current = 2000;
+        app.i.personal.rent.inflation = 5;
+        app.i.personal.budgetGrowth = 0;
+        app.simYears = 40;
+        app.inspectorYear = 40;
+        app.calculate();
+
+        const rentRow = app.tableData.find(r => r.name === 'Rent');
+        expect(rentRow.cells[5].val).toMatch(/^-£/);
+        expect(app.narrativeHTML).not.toContain('£-');
+
+        // Default BTL cashflow is negative (-£62.50/mo) and must render -£62.50, not £-62.50
+        const btlApp = calculatorLogic();
+        btlApp.i.btl.active = true;
+        const btlProof = btlApp.getProof(btlApp.auditData.find(x => x.id === 'strat_btl'));
+        expect(btlProof).not.toContain('£-');
+        expect(btlProof).toContain('-£62.50');
+    });
+
+    test('M3 & legacy URL: view.simYears < 10 clamps missing inspectorYear and legacy URL syncs valuationMode', () => {
+        const shortUrl = encodeBase64Utf8(JSON.stringify({ i: { personal: { liquidAssets: 50000 } }, view: { simYears: 5 } }));
+        global.window.location = { href: `https://example.com/?data=${encodeURIComponent(shortUrl)}`, search: `?data=${encodeURIComponent(shortUrl)}`, toString: () => `https://example.com/` };
+        const a1 = calculatorLogic();
+        a1.$watch = jest.fn();
+        a1.updateCharts = jest.fn();
+        a1.calculateMatrixDebounced = jest.fn();
+        a1.init();
+        expect(a1.simYears).toBe(5);
+        expect(a1.inspectorYear).toBe(5);
+
+        const legacy = encodeBase64Utf8(JSON.stringify({ personal: { liquidAssets: 60000 }, settings: { valuationMode: 'gross' } }));
+        global.window.location = { href: `https://example.com/?data=${encodeURIComponent(legacy)}`, search: `?data=${encodeURIComponent(legacy)}`, toString: () => `https://example.com/` };
+        const a2 = calculatorLogic();
+        a2.$watch = jest.fn();
+        a2.updateCharts = jest.fn();
+        a2.calculateMatrixDebounced = jest.fn();
+        a2.init();
+        expect(a2.valuationMode).toBe('gross');
+    });
+
+    test('M4: breakEven respects valuationMode and guards unaffordable Buy Home', () => {
+        app.i.personal.liquidAssets = 10000; // Unaffordable Home
+        app.calculate();
+        expect(app.breakEven).toBeNull();
+
+        // Synthetic check ensuring valuationMode is consulted directly
+        app.results = {
+            possibleB: true,
+            stratA: { netWorth: [100, 100], netWorthLiquid: [100, 100] },
+            stratB: { netWorth: [120, 130], netWorthLiquid: [80, 90] }
+        };
+        app.simYears = 2;
+        app.valuationMode = 'liquid';
+        expect(app.breakEven).toBeNull();
+        app.valuationMode = 'gross';
+        expect(app.breakEven).toBe(1);
+    });
+
+    test('M5 & M6: getYear1CashFlows parity, btlStats.debt, audit wrappers/overpay, and >= 1 warning threshold', () => {
+        app.i.personal.liquidAssets = 150000;
+        app.i.personal.taxBand = 'higher';
+        app.i.settings.taxYear = '2027/28';
+        app.i.home.active = true;
+        app.i.home.price = 300000;
+        app.i.home.renoCost = 20000;
+        app.i.home.postWorkValue = 360000;
+        app.i.home.overpayment = 200;
+        app.i.home.lodger.active = true;
+        app.i.home.lodger.income = 1000;
+        app.i.home.lodger.years = 2;
+        app.calculate();
+
+        const flows = app.getYear1CashFlows();
+        const buyFlow = flows.find(f => f.n === 'Buy Home');
+        const lodgerFlow = flows.find(f => f.n === 'Buy + Lodger');
+        const expectedMaint = (360000 * (app.i.home.repairRate / 100) / 12) + (app.i.home.serviceCharge / 12);
+        const expectedMort = app.homeStats.mortgage + 200;
+        expect(buyFlow.cost).toBeCloseTo(expectedMaint + expectedMort, 2);
+        // 2027/28 Higher propertyIncome rate is 44% on (£1,000 - £625) = £165 tax -> £835 net lodger
+        expect(buyFlow.cost - lodgerFlow.cost).toBeCloseTo(835, 2);
+
+        app.i.home.lodger.years = 0;
+        const lodgerZeroYr = app.getYear1CashFlows().find(f => f.n === 'Buy + Lodger');
+        expect(lodgerZeroYr.cost).toBeCloseTo(buyFlow.cost, 2);
+
+        // btlStats includes debt
+        app.i.btl.active = true;
+        app.i.btl.price = 200000;
+        app.i.btl.depositPct = 25;
+        expect(app.btlStats.debt).toBe(150000);
+
+        // audit.js strat_buy includes overpayment and strat_btl handles no wrapper selected
+        const buyProof = app.getProof(app.auditData.find(x => x.id === 'strat_buy'));
+        expect(buyProof).toContain('Overpayment');
+
+        app.i.btl.wrappers = { company: false, personal: false };
+        const noWrapProof = app.getProof(app.auditData.find(x => x.id === 'strat_btl'));
+        expect(noWrapProof).toContain('No Buy-to-Let ownership wrapper is selected');
+
+        // M6: sub-£1 shortfall residual produces no warning banner
+        app.simYears = 1;
+        app.results = {
+            possibleB: false, possibleD: false, possibleE: false, possibleF: false,
+            stratA: { shortfallHistory: [0.5], peakShortfallHistory: [0.5], coShortfallHistory: [0.4], peakCoShortfallHistory: [0.4], firstShortfallYear: 1, firstCoShortfallYear: 1 }
+        };
+        expect(app.cashflowWarnings).toEqual([]);
+    });
+});

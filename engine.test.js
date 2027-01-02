@@ -782,3 +782,97 @@ describe('Phase 2 Regression Tests (2027/28 Regime, Marginal Corp Tax, Budget Gr
         expect(Engine.getBudgetGrowthPct({ budgetGrowth: -150, rent: { inflation: 3 } })).toBe(-99);
     });
 });
+
+describe('Post-Merge Review Fixes (H1, H2, M2, M5, M6)', () => {
+    test('H1: loss-making Ltd Co BTL preserves negative net proceeds in Liquid Net Worth', () => {
+        const input = buildState({
+            personal: { liquidAssets: 120000, taxBand: 'higher', monthlySavings: 0, rent: { current: 0, inflation: 0 }, budgetGrowth: 0, stockGrowth: 0, propertyGrowth: 0 },
+            home: { active: false },
+            btl: { active: true, price: 250000, depositPct: 25, term: 25, rateCompany: 7.0, ratePersonal: 7.0, repairRate: 0.5, serviceCharge: 1500, rentYield: 4.0, mortgageType: 'repayment', wrappers: { company: true, personal: false } },
+            settings: { propCrash: true, taxYear: '2026/27' }
+        });
+        const res = Engine.simulateStrategies(input);
+        expect(res.stratD.netWorth[14]).toBeLessThan(0);
+        expect(res.stratD.netWorthLiquid[14]).toBeLessThanOrEqual(res.stratD.netWorth[14]);
+
+        // Direct getExitVal check when proceeds + cashCo < 0
+        const exit = Engine.getExitVal(0, 0, 0, 100000, 100000, 'company', Engine.getTaxRates('higher'), -50000, 0.015, 100000, '2026/27', 0);
+        expect(exit.liquid).toBe(-50000);
+        expect(exit.liquid).toBeLessThanOrEqual(exit.gross);
+
+        // HybridStrategy check when BTL proceeds + coCash < 0
+        const hyInput = buildState({
+            personal: { liquidAssets: 300000, taxBand: 'higher', monthlySavings: 0, rent: { current: 0, inflation: 0 }, budgetGrowth: 0, stockGrowth: 0, propertyGrowth: 0 },
+            home: { active: true, price: 200000, depositPct: 10, term: 25, rate: 4.5, repairRate: 0, serviceCharge: 0, buyingCost: 0, sellingCostPct: 0, renoCost: 0, lodger: { active: false } },
+            btl: { active: true, price: 200000, depositPct: 25, term: 25, rateCompany: 7.0, ratePersonal: 7.0, repairRate: 0, serviceCharge: 0, rentYield: 4.0, buyingCost: 0, sellingCostPct: 0, mortgageType: 'repayment', wrappers: { company: true, personal: false } }
+        });
+        const hy = new Engine.HybridStrategy('Hybrid Loss', hyInput);
+        hy.coCash = -100000;
+        hy.houseValueBTL = 150000;
+        hy.debtBTL = 150000;
+        hy.calculateExit(1, hyInput, Engine.getTaxRates('higher'));
+        expect(hy.netWorthLiquid[0]).toBeLessThanOrEqual(hy.netWorth[0]);
+    });
+
+    test('H2: Real Terms peakShortfallHistory and peakCoShortfallHistory deflate at peak year (non-decreasing)', () => {
+        const input = buildState({
+            personal: { liquidAssets: 35000, isaBalance: 0, monthlySavings: 0, rent: { current: 1400, inflation: 3 }, budgetGrowth: 3, stockGrowth: 8 },
+            home: { active: true, price: 300000, depositPct: 10, term: 25, rate: 5.0, repairRate: 1.0, serviceCharge: 0, buyingCost: 2000, renoCost: 0, lodger: { active: false } }
+        });
+        const nom = Engine.simulateStrategies(input);
+        const real = Engine.adjustForInflation(nom, 3.0);
+
+        for (let i = 1; i < real.stratB.peakShortfallHistory.length; i++) {
+            expect(real.stratB.peakShortfallHistory[i]).toBeGreaterThanOrEqual(real.stratB.peakShortfallHistory[i - 1] - 1e-6);
+        }
+        expect(real.stratB.peakShortfallHistory[39]).toBeGreaterThan(15000);
+
+        // Also confirm peakCoShortfallHistory stays non-decreasing
+        const coInput = buildState({
+            personal: { liquidAssets: 120000, taxBand: 'higher', monthlySavings: 0, rent: { current: 0, inflation: 0 }, budgetGrowth: 0, stockGrowth: 0, propertyGrowth: 0 },
+            home: { active: false },
+            btl: { active: true, price: 250000, depositPct: 25, term: 25, rateCompany: 7.0, ratePersonal: 7.0, repairRate: 0.5, serviceCharge: 1500, rentYield: 4.0, mortgageType: 'repayment', wrappers: { company: true, personal: false } }
+        });
+        const coReal = Engine.adjustForInflation(Engine.simulateStrategies(coInput), 3.0);
+        for (let i = 1; i < coReal.stratD.peakCoShortfallHistory.length; i++) {
+            expect(coReal.stratD.peakCoShortfallHistory[i]).toBeGreaterThanOrEqual(coReal.stratD.peakCoShortfallHistory[i - 1] - 1e-6);
+        }
+    });
+
+    test('M2: Sensitivity Matrix keeps exactly one isCenter cell for low non-integer mortgage rates', () => {
+        [0.5, 1.5, 2.0, 4.5].forEach(rate => {
+            const V = buildState({
+                personal: { liquidAssets: 100000, propertyGrowth: 3.0 },
+                home: { active: true, price: 300000, rate, renoCost: 0 }
+            });
+            const matrix = Engine.calculateSensitivityMatrix(V);
+            const centers = matrix.rows.flat().filter(c => c.isCenter);
+            expect(centers.length).toBe(1);
+            expect(matrix.yLabels).toContain(`${rate.toFixed(1)}%`);
+        });
+    });
+
+    test('M5: BuyStrategy records excess lodger income tax in breakdown.tax', () => {
+        const input = buildState({
+            personal: { liquidAssets: 100000, taxBand: 'higher' },
+            home: { active: true, price: 300000, renoCost: 0, lodger: { active: true, income: 1000, years: 2 } }
+        });
+        const res = Engine.simulateStrategies(input);
+        // (£12,000 - £7,500) * 40% = £1,800/yr
+        expect(res.stratC.breakdown.tax[0]).toBeCloseTo(1800, 2);
+        expect(res.stratC.breakdown.tax[1]).toBeCloseTo(3600, 2);
+        expect(res.stratC.breakdown.tax[2]).toBeCloseTo(3600, 2);
+    });
+
+    test('M6: sub-penny shortfall residuals clamp to 0', () => {
+        const strat = new Engine.RentStrategy('Clamp', {
+            taxBand: 'higher', liquidAssets: 0, isaBalance: 0, monthlySavings: 0, stockGrowth: 0, propertyGrowth: 0, rent: { current: 0, inflation: 0 }
+        });
+        strat.unfundedShortfall = 100;
+        strat.invest(99.995, 1.0, '2026/27');
+        expect(strat.unfundedShortfall).toBe(0);
+
+        strat.recordYear(0, 0, 0, 0, {}, 0.004);
+        expect(strat.coShortfallHistory[0]).toBe(0);
+    });
+});

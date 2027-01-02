@@ -582,8 +582,8 @@
                                 <div class="flex justify-between"><span>💵 Cash:</span><span x-text="formatCurrencyK(s.liq)"></span></div>
                                 <div class="flex justify-between"><span x-text="s.equityLabel"></span><span x-text="formatCurrencyK(s.equityVal)"></span></div>
                                 <div class="flex justify-between text-red-400" title="Cumulative Interest Paid"><span>📉 Interest:</span><span x-text="formatCurrencyK(s.int)"></span></div>
-                                <div x-show="s.shortfall > 0" class="flex justify-between text-amber-700 font-medium" title="Active unfunded monthly deficit after liquid assets hit £0 (repaid by future surpluses)"><span>⚠️ Shortfall:</span><span x-text="`-${formatShortfall(s.shortfall)}`"></span></div>
-                                <div x-show="s.coShortfall > 0" class="flex justify-between text-amber-700 font-medium" title="Cumulative Ltd Co cashflow deficit requiring director cash injection"><span>⚠️ Co. Deficit:</span><span x-text="`-${formatShortfall(s.coShortfall)}`"></span></div>
+                                <div x-show="s.shortfall >= 1" class="flex justify-between text-amber-700 font-medium" title="Active unfunded monthly deficit after liquid assets hit £0 (repaid by future surpluses)"><span>⚠️ Shortfall:</span><span x-text="`-${formatShortfall(s.shortfall)}`"></span></div>
+                                <div x-show="s.coShortfall >= 1" class="flex justify-between text-amber-700 font-medium" title="Cumulative Ltd Co cashflow deficit requiring director cash injection"><span>⚠️ Co. Deficit:</span><span x-text="`-${formatShortfall(s.coShortfall)}`"></span></div>
                             </div>
                         </div>
                     </template>
@@ -757,8 +757,8 @@
                     <span x-text="taxConfig ? `Property Income (${Math.round(taxConfig.bands.basic.propertyIncome*100)}%/${Math.round(taxConfig.bands.higher.propertyIncome*100)}%/${Math.round(taxConfig.bands.additional.propertyIncome*100)}%)` : 'Property Income (20%/40%/45%)'">Property Income (20%/40%/45%)</span> &bull; <span x-text="taxConfig ? `CGT (${Math.round(taxConfig.bands.basic.cgt*100)}%/${Math.round(taxConfig.bands.higher.cgt*100)}%)` : 'CGT (18%/24%)'">CGT (18%/24%)</span> &bull; <span x-text="taxConfig ? `Dividend Tax (${(taxConfig.bands.basic.div*100).toFixed(2)}%/${(taxConfig.bands.higher.div*100).toFixed(2)}%/${(taxConfig.bands.additional.div*100).toFixed(2)}%)` : 'Dividend Tax (10.75%/35.75%/39.35%)'">Dividend Tax (10.75%/35.75%/39.35%)</span> &bull; <span x-text="taxConfig ? `Corp Tax (${Math.round(taxConfig.corpTax.smallRate*100)}%–${Math.round(taxConfig.corpTax.mainRate*100)}%)` : 'Corp Tax (19%–25%)'">Corp Tax (19%–25%)</span>
                 </p>
                 <p class="mt-3 text-[10px] opacity-75">
-                    <span x-text="taxConfig ? `Tax rules active: ${taxConfig.taxYear} (supports 2026/27 & 2027/28, v2026.3.0).` : 'Tax rules updated for 2026/27 & 2027/28 (v2026.3.0).'">Tax rules updated for 2026/27 &amp; 2027/28 (v2026.3.0).</span> <strong>Not financial advice.</strong><br>
-                    Last updated: <span id="last-updated-timestamp">2026-12-30 01:10:00 UTC</span>
+                    <span x-text="taxConfig ? `Tax rules active: ${taxConfig.taxYear} (supports 2026/27 & 2027/28, v2026.3.1).` : 'Tax rules updated for 2026/27 & 2027/28 (v2026.3.1).'">Tax rules updated for 2026/27 &amp; 2027/28 (v2026.3.1).</span> <strong>Not financial advice.</strong><br>
+                    Last updated: <span id="last-updated-timestamp">2027-01-02 01:05:51 UTC</span>
                 </p>
             </footer>
         </main>
@@ -786,8 +786,8 @@
     
             <!-- Right: The Gain -->
             <div class="text-right">
-                <div class="text-2xl font-black text-white tracking-tight" x-text="miniResult ? '+' + miniResult.diffValue : ''"></div>
-                <span class="text-[10px] opacity-80 text-white block font-medium uppercase tracking-wide">wealthier</span>
+                <div class="text-2xl font-black text-white tracking-tight" x-text="miniResult ? (miniResult.diffPrefix ?? '+') + miniResult.diffValue : ''"></div>
+                <span class="text-[10px] opacity-80 text-white block font-medium uppercase tracking-wide" x-text="miniResult && miniResult.diffLabel ? miniResult.diffLabel : 'wealthier'">wealthier</span>
             </div>
         </div>
         <!-- Safe Area Spacer for iPhone X+ -->
@@ -800,8 +800,8 @@
         <symbol id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></symbol>
         <symbol id="icon-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></symbol>
     </svg>
-    <script src="engine.js?v=2026.3.0"></script>
-    <script src="audit.js?v=2026.3.0"></script>
-    <script src="app.js?v=2026.3.0"></script>
+    <script src="engine.js?v=2026.3.1"></script>
+    <script src="audit.js?v=2026.3.1"></script>
+    <script src="app.js?v=2026.3.1"></script>
 </body>
 </html>

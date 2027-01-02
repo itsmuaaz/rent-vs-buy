@@ -80,8 +80,8 @@ This is a financial tool. A math error is worse than a crash.
 
 ## 🚧 Active Development Context
 
-*   **Completed:** Phase 1 (P0 bugfixes & UK 2026/27 tax alignment, PR #1 merged as `5326c57`).
-*   **Current Phase:** Phase 2 — Model Realism & Engineering Hygiene (2026/27 & 2027/28 tax regimes, marginal UK Corporation Tax, budget growth inflation, exact APY compounding, BTL SDLT in cost basis, cashflow shortfall warnings, CI workflow).
+*   **Completed:** Phase 1 (P0 bugfixes & UK 2026/27 tax alignment, PR #1 merged as `5326c57`) and Phase 2 (Model Realism & Engineering Hygiene, PR #2 merged as `426b628`).
+*   **Current Focus:** Post-merge review polish (`fix/phase2-post-merge-fixes`) ahead of Phase 3 (UX, mobile layout, heatmap & accessibility polish).
 *   **Source of Truth:** For active development tasks and roadmap, refer to `conductor/tracks.md`, `conductor/plan.md`, and the project audit/context artifacts.
 
 ---
